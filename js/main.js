@@ -28,6 +28,12 @@ game.setSettings(storage.settings);
 renderer.setAvatar(profile.avatar);   // v1.3.0: アバターをゲーム内の選手へ反映
 screens.applyAbilities();             // 育成値＋アバター補正を初期状態から適用
 
+// ディープリンク（?screen=character など / 検証・共有用）
+try {
+  const want = new URLSearchParams(location.search).get('screen');
+  if (want) setTimeout(() => screens.show(want), 0);
+} catch (e) { /* noop */ }
+
 /* ------------------------------------------------------------------ */
 /* レイアウト                                                          */
 /* ------------------------------------------------------------------ */

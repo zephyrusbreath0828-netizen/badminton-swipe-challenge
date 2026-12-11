@@ -621,29 +621,48 @@ console.log('\n[10] Debug パネル / 配線レジストリ（v1.2.9）');
     scr.includes("'Play button clicked'") && scr.includes("'Settings button clicked'"));
 }
 
-console.log('\n[12] アバター（v1.3.0）');
+console.log('\n[12] アバター（v1.4.0 / Three.js）');
 {
   const av = await import(`${path.join(ROOT, 'js/core/avatar.js')}?a=${Math.random()}`);
   const prof = await import(`${path.join(ROOT, 'js/core/profile.js')}?p=${Math.random()}`);
 
   const d = av.normalizeAvatar();
-  check('既定のアバター設定', d.playerName === 'Player1' && d.height === 172 && d.bodyType === 'Normal',
+  check('既定のアバター設定',
+    d.playerName === 'Player1' && d.height === 172 && d.bodyType === 'Normal'
+    && d.faceType === 'Face01' && d.eyeType === 'Round' && d.hairStyle === 'Short01'
+    && d.skinTone === 'Tone02' && d.racket === 'Control',
     JSON.stringify(d));
+
   check('不正値はクランプ/フォールバック', (() => {
-    const x = av.normalizeAvatar({ height: 999, bodyType: 'Huge', faceType: 'Face99', hairStyle: 'Spiky', hairColor: 'Green', playerName: '  ' });
+    const x = av.normalizeAvatar({ height: 999, bodyType: 'Huge', faceType: 'Face99', hairStyle: 'Spiky', hairColor: 'Pink', playerName: '  ' });
     return x.height === 200 && x.bodyType === 'Normal' && x.faceType === 'Face01'
-      && x.hairStyle === 'Short' && x.hairColor === 'Black' && x.playerName === 'Player1';
+      && x.hairStyle === 'Short01' && x.hairColor === 'Black' && x.playerName === 'Player1';
   })());
+
+  check('旧セーブ（Short/Ponytail）を新スタイルへ移行',
+    av.normalizeAvatar({ hairStyle: 'Ponytail' }).hairStyle === 'Ponytail01'
+    && av.normalizeAvatar({ hairStyle: 'Sporty' }).hairStyle === 'Sporty01'
+    && av.normalizeAvatar({ hairStyle: 'Long' }).hairStyle === 'Long01');
+
   check('名前は12文字まで', av.sanitizeName('abcdefghijklmnop').length === 12, av.sanitizeName('abcdefghijklmnop'));
-  check('顔は5種 / 髪型5種 / 髪色5種 / 体格3種',
-    av.FACE_TYPES.length === 5 && av.HAIR_STYLES.length === 5 && av.HAIR_COLORS.length === 5 && av.BODY_TYPES.length === 3);
-  check('◀ で循環する', av.cycle(av.FACE_TYPES, 'Face01', -1) === 'Face05', av.cycle(av.FACE_TYPES, 'Face01', -1));
+
+  check('顔10 / 目10 / 髪15 / 髪色10 / 肌5 / 体格4',
+    av.FACE_TYPES.length === 10 && av.EYE_TYPES.length === 10 && av.HAIR_STYLES.length === 15
+    && av.HAIR_COLORS.length === 10 && av.SKIN_TONES.length === 5 && av.BODY_TYPES.length === 4);
+
+  check('ウェア 上10 / パンツ10 / シューズ10 / ラケット5',
+    av.UNIFORM_TOPS.length === 10 && av.UNIFORM_BOTTOMS.length === 10
+    && av.UNIFORM_SHOES.length === 10 && av.RACKETS.length === 5);
+
+  check('◀ で循環する', av.cycle(av.FACE_TYPES, 'Face01', -1) === 'Face10', av.cycle(av.FACE_TYPES, 'Face01', -1));
 
   const base = { speed: 50, stamina: 50, accuracy: 50, smash: 50 };
   const slim = av.avatarAdjustedStats(base, { bodyType: 'Slim' });
   check('Slim: Speed +10 / Smash -5', slim.speed === 60 && slim.smash === 45, JSON.stringify(slim));
   const power = av.avatarAdjustedStats(base, { bodyType: 'Power' });
   check('Power: Speed -5 / Smash +10', power.speed === 45 && power.smash === 60, JSON.stringify(power));
+  const ath = av.avatarAdjustedStats(base, { bodyType: 'Athletic' });
+  check('Athletic: Speed +5 / Stamina +5', ath.speed === 55 && ath.stamina === 55, JSON.stringify(ath));
   const normal = av.avatarAdjustedStats(base, { bodyType: 'Normal', height: 175 });
   check('Normal: 補正なし', normal.speed === 50 && normal.smash === 50, JSON.stringify(normal));
   const short = av.avatarAdjustedStats(base, { bodyType: 'Normal', height: 165 });
@@ -653,40 +672,60 @@ console.log('\n[12] アバター（v1.3.0）');
     av.avatarAdjustedStats({ speed: 100, smash: 0 }, { bodyType: 'Slim' }).speed === 100
     && av.avatarAdjustedStats({ smash: 0 }, { bodyType: 'Slim' }).smash === 0);
 
-  // 保存 → 復元
+  // 保存 → 復元（localStorage）
   const st = new (await import(`${path.join(ROOT, 'js/core/storage.js')}?s=${Math.random()}`)).Storage();
   const p1 = new prof.PlayerProfile(null);
-  p1.avatar = av.normalizeAvatar({ playerName: 'Tomotaka', faceType: 'Face03', hairStyle: 'Ponytail', hairColor: 'Blue', handedness: 'left', height: 186, bodyType: 'Power' });
+  p1.avatar = av.normalizeAvatar({
+    playerName: 'Tomotaka', faceType: 'Face03', eyeType: 'Cool', hairStyle: 'Ponytail01',
+    hairColor: 'Blue', skinTone: 'Tone03', handedness: 'left', height: 186, bodyType: 'Power',
+    uniform: { top: 'Top05', bottom: 'Bottom07', shoes: 'Shoe03', topColor: '#3f6bd8', bottomColor: '#111827', shoeColor: '#f7f9fc' },
+    racket: 'Speed',
+  });
   st.saveProfile(p1.toJSON());
   const restored = new prof.PlayerProfile(new (await import(`${path.join(ROOT, 'js/core/storage.js')}?s2=${Math.random()}`)).Storage().profile);
   check('アバターが localStorage から復元される',
     restored.avatar.playerName === 'Tomotaka' && restored.avatar.faceType === 'Face03'
-    && restored.avatar.hairStyle === 'Ponytail' && restored.avatar.hairColor === 'Blue'
+    && restored.avatar.eyeType === 'Cool' && restored.avatar.hairStyle === 'Ponytail01'
+    && restored.avatar.hairColor === 'Blue' && restored.avatar.skinTone === 'Tone03'
     && restored.avatar.handedness === 'left' && restored.avatar.height === 186
-    && restored.avatar.bodyType === 'Power', JSON.stringify(restored.avatar));
+    && restored.avatar.bodyType === 'Power' && restored.avatar.racket === 'Speed'
+    && restored.avatar.uniform.top === 'Top05' && restored.avatar.uniform.bottom === 'Bottom07'
+    && restored.avatar.uniform.shoes === 'Shoe03' && restored.avatar.uniform.topColor === '#3f6bd8',
+    JSON.stringify(restored.avatar));
 
-  // --- 画面マークアップ ---
+  // --- 画面マークアップ（静的） ---
   const doc = new JSDOM(HTML).window.document;
   check('Avatar Editor のキャンバスがある', !!doc.getElementById('avatar-canvas'));
   check('プレイヤー名入力がある', !!doc.getElementById('avatar-name'));
-  check('目・髪型・髪色の ◀▶ 行がある', doc.querySelectorAll('#avatar-rows [data-field]').length === 3);
-  const handBtns = doc.querySelectorAll('#avatar-hand [data-hand]');
-  check('利き手の選択がある', handBtns.length === 2, String(handBtns.length));
-  const rangeEl = doc.getElementById('avatar-height');
-  check('身長スライダーが 160-200',
-    !!rangeEl && rangeEl.getAttribute('min') === '160' && rangeEl.getAttribute('max') === '200');
-  check('体格3種のボタンがある', doc.querySelectorAll('#avatar-body [data-body]').length === 3);
-  check('ポーズ5種がある（Idle/Walk/Forehand/Backhand/Smash）',
-    ['idle', 'walk', 'forehand', 'backhand', 'smash']
-      .every((pose) => !!doc.querySelector(`[data-pose="${pose}"]`)));
-  check('能力プレビューがある', !!doc.getElementById('avatar-ability-list'));
   check('保存ボタンがある', !!doc.getElementById('btn-avatar-save'));
+  check('3D ステージとタブのコンテナがある',
+    !!doc.getElementById('avatar-stage') && !!doc.getElementById('avatar-tabs')
+    && !!doc.getElementById('avatar-panel') && !!doc.getElementById('avatar-poses'));
 
+  // --- 実装（ソース） ---
+  const creator = await readFile(path.join(ROOT, 'js/ui/avatar_creator.js'), 'utf8');
+  const stage = await readFile(path.join(ROOT, 'js/render/avatar3d.js'), 'utf8');
+  const mesh = await readFile(path.join(ROOT, 'js/render/avatar_mesh.js'), 'utf8');
   const scr = await readFile(path.join(ROOT, 'js/ui/screens.js'), 'utf8');
-  check('保存で localStorage へ書き込む', scr.includes('this.storage.saveProfile(this.profile.toJSON())'));
-  check('ドラッグ回転を実装', scr.includes("canvas.addEventListener('pointermove'"));
+  const ren = await readFile(path.join(ROOT, 'js/render/renderer.js'), 'utf8');
+
+  check('Three.js を同梱している（CDN 非依存）',
+    mesh.includes("from '../vendor/three.module.js'") && stage.includes("from '../vendor/three.module.js'"));
+  check('15種の髪型・10種の顔を 3D ジオメトリで生成', mesh.includes('buildHair(') && mesh.includes('FACE_SPEC'));
+  check('13種のアニメーション（Idle〜Defeat）',
+    ['idle', 'walk', 'run', 'ready', 'forehand', 'backhand', 'serve', 'drive', 'drop', 'clear', 'smash', 'victory', 'defeat']
+      .every((c) => stage.includes(`case '${c}'`) || c === 'idle'));
+  check('ドラッグ回転・ピンチ・ダブルタップ', creator.includes("addEventListener('pointermove'")
+    && creator.includes('pinch') && (creator.includes("'dblclick'") || creator.includes("'dblclick'")));
+  check('ウィンドウ自動回転（360°プレビュー）', stage.includes('autoRotate'));
+  check('身長スライダーが 160-200（1cm）', creator.includes('min="${AVATAR_LIMITS.heightMin}"')
+    && creator.includes('max="${AVATAR_LIMITS.heightMax}"') && creator.includes('step="1"'));
+  check('体格4種・利き手の選択がある', creator.includes('BODY_TYPES.map') && creator.includes('data-hand="right"'));
+  check('保存で localStorage へ書き込む', creator.includes('this.storage.saveProfile(this.profile.toJSON())'));
   check('アバター補正を能力へ適用', scr.includes('avatarAdjustedStats(this.profile.stats, this.profile.avatar)'));
   check('レンダラへアバターを渡す', scr.includes('this.renderer.setAvatar'));
+  check('試合中も 3D 選手を描画（2Dフォールバック付き）',
+    ren.includes('player3d.draw(ctx') && ren.includes("if (!drew3d) drawCharacter(ctx"));
 }
 
 console.log(`\n結果: ${failures === 0 ? `ALL PASS (${checks} checks)` : `${failures} FAILED / ${checks} checks`}\n`);

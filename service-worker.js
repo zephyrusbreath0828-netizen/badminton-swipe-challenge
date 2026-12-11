@@ -8,7 +8,7 @@
    ・旧バージョンのキャッシュは activate で削除
    ================================================================= */
 
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const CACHE_NAME = `shuttle-smash-${VERSION}`;
 const LEGACY_PREFIXES = ['bsc-', 'shuttle-smash-'];
 
@@ -26,6 +26,13 @@ const PRECACHE_ASSETS = [
   './css/hud.css',
   './css/pwa.css',
   './css/training.css',
+  './css/avatar.css',
+
+  './js/vendor/three.module.js',
+  './js/render/avatar_mesh.js',
+  './js/render/player3d.js',
+  './js/render/avatar3d.js',
+  './js/ui/avatar_creator.js',
 
   './js/main.js',
   './js/config.js',
@@ -44,7 +51,6 @@ const PRECACHE_ASSETS = [
   './js/core/training.js',
   './js/core/avatar.js',
   './js/render/renderer.js',
-  './js/render/avatar3d.js',
   './js/render/character.js',
   './js/ui/hud.js',
   './js/ui/screens.js',
@@ -64,7 +70,7 @@ const PRECACHE_ASSETS = [
   './assets/screenshot-rally.png',
 ];
 
-const PRECACHE = [...PRECACHE_CORE, ...PRECACHE_ASSETS];
+const PRECACHE = [...new Set([...PRECACHE_CORE, ...PRECACHE_ASSETS])];
 
 /* ------------------------------------------------------------------ */
 /* install: プリキャッシュ                                              */

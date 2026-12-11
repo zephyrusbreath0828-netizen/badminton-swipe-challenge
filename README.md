@@ -822,3 +822,78 @@ npm run verify
 ## ライセンス
 
 MIT License
+
+## v1.4.0 — 3D Avatar Creator（Three.js）
+
+Character ボタンから開く **Avatar Creator** を Three.js の実 3D モデルで実装しました。
+外部サービス（VRoid 等）やネット接続は不要で、アプリ内だけで作成から試合反映まで完結します。
+
+### できること
+
+| 項目 | 内容 |
+|---|---|
+| 顔タイプ | Face01〜Face10（10種） |
+| 目 | Round / Sharp / Sporty / Gentle / Energetic / Cool / Focused / Calm / Bold / Classic（10種） |
+| 髪型 | Short01〜Simple01（15種） |
+| 髪色 | Black / Brown / Dark Brown / Blonde / Silver / White / Blue / Green / Red / Purple（10色） |
+| 肌色 | Tone01〜Tone05（5段階） |
+| 身長 | 160〜200cm（1cm 単位のスライダー） |
+| 体格 | Slim / Normal / Power / Athletic（4種・3D 形状に反映） |
+| ユニフォーム | 上着10種・パンツ10種・シューズ10種＋各色変更 |
+| ラケット | Beginner / Control / Attack / Speed / Professional（5種） |
+| 利き手 | 右 / 左（設定と同期、ラケットの持ち手が入れ替わる） |
+| アニメーション | Idle / Walk / Run / Ready / Forehand / Backhand / Serve / Drive / Drop / Clear / Smash / Victory / Defeat（13種） |
+
+### 操作
+
+- **ドラッグ**で 360° 回転（上下にも回転）、**ピンチ**でズーム、**ダブルタップ**で正面に戻る
+- 4 秒間操作しないと自動でゆっくり回転します
+- 上部のアニメーションボタンでポーズを確認できます
+- タブ（顔 / 目 / 髪 / 肌 / 体 / ウェア / ラケット / 育成）で編集し、**保存**で確定
+
+### 保存されるデータ（localStorage `bsc.v1` → profile.avatar）
+
+```
+playerName / faceType / eyeType / hairStyle / hairColor / skinTone /
+height / bodyType / uniform{top,bottom,shoes,topColor,bottomColor,shoeColor} /
+racket / handedness
+```
+
+v1.3.0 までのセーブデータ（`hairStyle: "Short"` など）は自動で新しい 15 種のスタイル名へ移行します。
+既存の育成データ・ランキング・設定はそのまま維持されます。
+
+### 試合への反映
+
+Play / Training の両方で、作成したアバターが選手として描画されます。
+
+- 描画は Three.js のオフスクリーン WebGL → Canvas 2D へ合成（30fps 更新）
+- 走る / 構える / フォア / バック / スマッシュのポーズがゲーム状態に追従
+- WebGL が使えない端末では自動的に従来の 2D 描画へフォールバック（ゲームは停止しません）
+
+### 能力補正（育成システム連携）
+
+| 体格 | 補正 |
+|---|---|
+| Slim | Speed +10 / Smash -5 |
+| Normal | 補正なし |
+| Power | Speed -5 / Smash +10 |
+| Athletic | Speed +5 / Stamina +5 |
+
+170cm 未満は Speed +3、180cm 以上は打点 +5%。補正込みの値が Character 画面の「能力プレビュー」に表示されます。
+
+### 技術構成
+
+- Three.js r160（`js/vendor/three.module.js` に同梱、CDN 不使用）
+- モデルはすべてプリミティブから手続き生成（GLB なし・追加ダウンロードなし）
+- MeshToonMaterial + 3 階調ランプ + 反転ハル輪郭でアニメ調に
+- 関節は Group の入れ子。13 種のポーズは関節回転の手続きアニメーション
+- 依存パッケージなし・ビルド不要（ES Modules を直接配信）
+
+### 確認方法
+
+```bash
+node tools/dom-test.mjs    # 186 checks（アバター仕様・保存・3D 連携を含む）
+node tools/pwa-check.mjs   # 60 checks（オフラインキャッシュに three.js を含む）
+```
+
+`index.html?screen=character` でアバター画面を直接開けます（検証・共有用）。

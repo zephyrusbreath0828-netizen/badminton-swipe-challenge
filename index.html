@@ -29,6 +29,7 @@
 <link rel="stylesheet" href="css/hud.css" />
 <link rel="stylesheet" href="css/pwa.css" />
 <link rel="stylesheet" href="css/training.css" />
+  <link rel="stylesheet" href="./css/avatar.css" />
 
 <!-- =================================================================
      beforeinstallprompt の早期捕捉
@@ -153,113 +154,44 @@ window.addEventListener('appinstalled', function () {
       </div>
     </section>
 
-    <!-- ============ Character / Avatar Editor（v1.3.0） ============ -->
+    <!-- ============ Avatar Creator（v1.4.0 / Three.js） ============ -->
     <section class="screen screen--panel screen--avatar" data-screen="character" id="screen-character">
-      <div class="panel panel--avatar">
-        <header class="panel__head panel__head--compact">
-          <h2 class="panel__title">AVATAR</h2>
-          <p class="panel__sub">EDITOR / PLAYER</p>
+      <div class="ac">
+        <header class="ac__head">
+          <button class="ac__icon-btn" id="btn-character-back" type="button" aria-label="ホームに戻る">&#8249;</button>
+          <div class="ac__titles">
+            <p class="ac__eyebrow">AVATAR CREATOR</p>
+            <h2 class="ac__title">マイ選手</h2>
+          </div>
+          <button class="ac__reset" id="btn-avatar-reset" type="button">リセット</button>
         </header>
 
-        <!-- 3D プレビュー -->
-        <div class="avatar-stage" id="avatar-stage">
-          <canvas id="avatar-canvas" width="600" height="520" aria-label="アバタープレビュー"></canvas>
-          <div class="avatar-stage__hud">
-            <div class="avatar-stage__line">
-              <span class="avatar-stage__lv" id="char-level">1</span>
-              <span class="avatar-stage__name" id="avatar-preview-name">Player1</span>
-            </div>
-            <div class="char-exp__bar"><i id="char-exp-fill"></i></div>
-            <div class="avatar-stage__meta">
-              <span><small>Experience</small> <b id="char-exp-text">0 / 40</b></span>
-              <span><small>Available Points</small> <b id="char-points">0</b> pt</span>
-            </div>
+        <div class="ac__stage" id="avatar-stage">
+          <canvas id="avatar-canvas" aria-label="3Dアバタープレビュー"></canvas>
+          <div class="ac__stage-top">
+            <span class="ac__chip" id="avatar-height-badge">172cm</span>
+            <span class="ac__chip" id="avatar-body-badge">標準</span>
+            <span class="ac__chip ac__chip--hand" id="avatar-hand-badge">右利き</span>
           </div>
-          <p class="avatar-stage__hint">ドラッグで360°回転</p>
+          <p class="ac__stage-hint">ドラッグで回転 ・ ピンチでズーム ・ ダブルタップで正面</p>
         </div>
 
-        <div class="avatar-poses" id="avatar-poses">
-          <button data-pose="idle" class="is-active" type="button">Idle</button>
-          <button data-pose="walk" type="button">Walk</button>
-          <button data-pose="forehand" type="button">Forehand</button>
-          <button data-pose="backhand" type="button">Backhand</button>
-          <button data-pose="smash" type="button">Smash</button>
-        </div>
+        <div class="ac__poses" id="avatar-poses" aria-label="アニメーション"></div>
 
-        <!-- 名前 -->
-        <label class="avatar-field avatar-field--name">
-          <span class="avatar-field__label">プレイヤー名</span>
-          <input class="avatar-input" id="avatar-name" type="text" maxlength="12"
-                 autocomplete="off" spellcheck="false" placeholder="Player1" />
-        </label>
+        <nav class="ac__tabs" id="avatar-tabs" aria-label="編集カテゴリ"></nav>
 
-        <!-- 見た目 -->
-        <div class="avatar-rows" id="avatar-rows">
-          <div class="avatar-row" data-field="faceType">
-            <span class="avatar-row__label">顔</span>
-            <button class="avatar-step" data-step="-1" type="button" aria-label="前の顔">◀</button>
-            <span class="avatar-row__value" id="avatar-face">Face01</span>
-            <button class="avatar-step" data-step="1" type="button" aria-label="次の顔">▶</button>
-          </div>
-          <div class="avatar-row" data-field="hairStyle">
-            <span class="avatar-row__label">髪型</span>
-            <button class="avatar-step" data-step="-1" type="button" aria-label="前の髪型">◀</button>
-            <span class="avatar-row__value" id="avatar-hair">Short</span>
-            <button class="avatar-step" data-step="1" type="button" aria-label="次の髪型">▶</button>
-          </div>
-          <div class="avatar-row" data-field="hairColor">
-            <span class="avatar-row__label">髪色</span>
-            <button class="avatar-step" data-step="-1" type="button" aria-label="前の髪色">◀</button>
-            <span class="avatar-row__value" id="avatar-haircolor">Black</span>
-            <button class="avatar-step" data-step="1" type="button" aria-label="次の髪色">▶</button>
-          </div>
-          <div class="avatar-row avatar-row--hand">
-            <span class="avatar-row__label">利き手</span>
-            <div class="avatar-seg" id="avatar-hand">
-              <button data-hand="right" type="button">右利き</button>
-              <button data-hand="left" type="button">左利き</button>
-            </div>
-          </div>
-        </div>
+        <div class="ac__panel" id="avatar-panel"></div>
+        <p class="ac__sr" hidden>Growth / Experience / Available Points</p>
 
-        <!-- 体形 -->
-        <div class="avatar-field avatar-field--range">
-          <span class="avatar-field__label">身長 <b id="avatar-height-val">172cm</b></span>
-          <input class="avatar-range" id="avatar-height" type="range" min="160" max="200" step="1" value="172" />
-        </div>
-
-        <div class="avatar-field avatar-field--body">
-          <span class="avatar-field__label">体格</span>
-          <div class="avatar-seg avatar-seg--wide" id="avatar-body">
-            <button data-body="slim" type="button">Slim</button>
-            <button data-body="normal" type="button">Normal</button>
-            <button data-body="power" type="button">Power</button>
-          </div>
-        </div>
-
-        <!-- 能力プレビュー -->
-        <div class="avatar-ability">
-          <div class="avatar-ability__head">
-            <span class="avatar-ability__title">能力プレビュー</span>
-            <span class="avatar-ability__note" id="avatar-bonus-note">補正なし</span>
-          </div>
-          <ul class="avatar-ability__list" id="avatar-ability-list"><!-- JSが生成 --></ul>
-        </div>
-
-        <!-- 育成（既存機能を維持） -->
-        <div class="char-sub">
-          <span class="field__label">能力強化</span>
-          <span class="char-sub__sum" id="char-sum">200 / 400</span>
-        </div>
-        <div class="stat-list" id="stat-list"><!-- JSが生成 --></div>
-        <p class="char-footnote">＋をタップすると 1ポイント消費して能力が +1 されます（最大100）。</p>
-
-        <div class="avatar-actions">
-          <button class="btn btn--primary" id="btn-avatar-save" type="button">
-            <span class="btn__main">保存</span>
-            <span class="btn__sub">SAVE</span>
+        <div class="ac__foot">
+          <label class="ac__name">
+            <span>プレイヤー名</span>
+            <input id="avatar-name" type="text" maxlength="12" autocomplete="off" spellcheck="false" placeholder="Player1" />
+          </label>
+          <button class="ac__save" id="btn-avatar-save" type="button">
+            <span class="ac__save-main">保存</span>
+            <span class="ac__save-sub">SAVE</span>
           </button>
-          <button class="btn btn--ghost btn--wide" id="btn-character-back" type="button">ホームに戻る</button>
         </div>
       </div>
     </section>

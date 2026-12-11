@@ -5,6 +5,7 @@
 import { CONFIG } from '../config.js';
 import { clamp, makeRng, TAU, easeOutCubic } from '../core/math.js';
 import { drawCharacter, PALETTES } from './character.js';
+import { Player3D } from './player3d.js';
 import { normalizeAvatar, HAIR_COLOR_HEX, bodyWidthScale, bodyHeightScale } from '../core/avatar.js';
 
 const COURT = CONFIG.court;
@@ -19,12 +20,14 @@ export class Renderer {
     this.height = 0;
     this.crowd = null;
     this.stars = null;
-    this.avatar = null;      // v1.3.0: アバター設定（null なら既定）
+    this.avatar = null;      // アバター設定（null なら既定）
+    this.player3d = new Player3D();   // v1.4.0: 試合中の 3D 選手
   }
 
   /** アバター設定を反映（v1.3.0） */
   setAvatar(avatar) {
     this.avatar = avatar ? normalizeAvatar(avatar) : null;
+    if (this.player3d) this.player3d.setAvatar(this.avatar);
   }
 
   /** アバターの髪色・体格を反映したプレイヤーパレット */
@@ -128,7 +131,13 @@ export class Renderer {
     // プレイヤー
     this.drawActorShadow(ctx, cam, game.player.x, game.player.z, 0.42);
     const pp = cam.project(game.player.x, 0, game.player.z);
-    drawCharacter(ctx, {
+    const pose3d = game.player.swingActive
+      ? (game.player.swingKind || 'forehand')
+      : (game.player.speed > 0.5 ? 'run' : (game.canHit ? 'ready' : 'idle'));
+    const drew3d = this.avatar && this.player3d && this.player3d.draw(ctx, {
+      x: pp.x, y: pp.y, scale: pp.s, pose: pose3d, time: game.time,
+    });
+    if (!drew3d) drawCharacter(ctx, {
       sx: pp.x,
       sy: pp.y,
       scale: pp.s * (this.avatar ? bodyHeightScale(this.avatar) : 1),

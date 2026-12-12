@@ -1,10 +1,18 @@
 {
   "name": "shuttle-smash",
-  "version": "1.4.0",
+  "version": "1.6.0",
   "private": true,
   "type": "module",
   "description": "スワイプで打ち分けるスマホ向けバドミントンゲーム（PWA / 静的サイト）",
-  "keywords": ["badminton", "game", "canvas", "pwa", "mobile", "javascript", "offline"],
+  "keywords": [
+    "badminton",
+    "game",
+    "canvas",
+    "pwa",
+    "mobile",
+    "javascript",
+    "offline"
+  ],
   "license": "MIT",
   "scripts": {
     "dev": "npx --yes serve . -l 3000",
@@ -12,7 +20,8 @@
     "serve:python": "python3 -m http.server 3000",
     "test": "node tools/smoke-test.mjs && node tools/dom-test.mjs",
     "check:pwa": "node tools/pwa-check.mjs",
-    "verify": "node tools/smoke-test.mjs && node tools/dom-test.mjs && node tools/pwa-check.mjs"
+    "verify": "node tools/smoke-test.mjs && node tools/dom-test.mjs && node tools/model-check.mjs && node tools/pwa-check.mjs",
+    "check:model": "node tools/model-check.mjs"
   },
   "engines": {
     "node": ">=18"

@@ -11,6 +11,7 @@ import {
   normalizeAvatar, avatarAdjustedStats, avatarReachBonus,
 } from '../core/avatar.js';
 import { AvatarCreator } from './avatar_creator.js';
+import { ModelPreview } from '../render/model_preview.js';
 
 /** 能力の英語表記（要件: Speed / Stamina / Shot Accuracy / Smash Power） */
 const STAT_EN = {
@@ -59,6 +60,18 @@ export class Screens {
       renderStats: () => this.renderStatList(),
     });
     this.el.statList = document.getElementById('stat-list');
+
+    // 3Dモデルプレビュー（v1.6.0 試験導入 / 表示専用・試合には未使用）
+    this.modelPreview = new ModelPreview({
+      canvas: document.getElementById('model-canvas'),
+      statusEl: document.getElementById('model-status'),
+      rowsEl: document.getElementById('model-rows'),
+      summaryEl: document.getElementById('model-summary'),
+      resetBtn: document.getElementById('btn-model-reset'),
+      noteEl: document.getElementById('model-note'),
+    });
+    this.charView = 'avatar';
+    this.bindCharViews();
 
     this.bind();
     this.syncSettingsUI();
@@ -151,7 +164,10 @@ export class Screens {
   /* ---------------- 画面切替 ---------------- */
   show(name) {
     if (name !== 'training') this.setTrainingCounter(false);
-    if (name !== 'character' && this.avatarCreator) this.avatarCreator.hide();
+    if (name !== 'character') {
+      if (this.avatarCreator) this.avatarCreator.hide();
+      if (this.modelPreview) this.modelPreview.setActive(false);
+    }
     if (name === 'home') {
       this.game.training = false;
       this.game.startDemo();
@@ -440,6 +456,32 @@ export class Screens {
     if (badge) badge.hidden = p.points <= 0;
   }
 
+  /* ---------------- Character 画面の表示切替（v1.6.0） ---------------- */
+  bindCharViews() {
+    const tabs = document.getElementById('char-view-tabs');
+    if (!tabs) return;
+    tabs.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-charview]');
+      if (!btn) return;
+      this.setCharView(btn.dataset.charview);
+    });
+  }
+
+  setCharView(view) {
+    const next = view === 'model' ? 'model' : 'avatar';
+    this.charView = next;
+    const root = document.querySelector('#screen-character .ac');
+    if (root) root.classList.toggle('is-model', next === 'model');
+    document.querySelectorAll('#char-view-tabs [data-charview]').forEach((b) => {
+      const on = b.dataset.charview === next;
+      b.classList.toggle('is-active', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    if (this.avatarCreator) this.avatarCreator.setActive(next === 'avatar');
+    if (this.modelPreview) this.modelPreview.setActive(next === 'model');
+    return next;
+  }
+
   /* ---------------- アバター編集画面（v1.4.0） ---------------- */
   renderCharacter() {
     const p = this.profile;
@@ -456,6 +498,7 @@ export class Screens {
       this.avatarCreator.show();
       this.avatarCreator.syncAll();
     }
+    if (this.charView === 'model') this.setCharView('model');
     this.renderStatList();
     this.syncHomeProfile();
   }

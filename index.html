@@ -166,6 +166,25 @@ window.addEventListener('appinstalled', function () {
           <button class="ac__reset" id="btn-avatar-reset" type="button">リセット</button>
         </header>
 
+        <div class="ac__views" id="char-view-tabs" role="tablist" aria-label="表示切替">
+          <button class="ac__view is-active" type="button" role="tab" aria-selected="true" data-charview="avatar">アバター編集</button>
+          <button class="ac__view" type="button" role="tab" aria-selected="false" data-charview="model">3Dモデル（試験）</button>
+        </div>
+
+        <div class="mv" id="char-model-body">
+          <div class="ac__stage mv__stage" id="model-stage">
+            <canvas id="model-canvas" aria-label="3Dモデルプレビュー"></canvas>
+            <span class="mv__status" id="model-status" data-state="idle" role="status" aria-live="polite">読み込み待ち</span>
+            <button class="mv__reset" id="btn-model-reset" type="button">正面に戻す</button>
+            <p class="ac__stage-hint">ドラッグで回転 ・ ピンチでズーム ・ ダブルタップで正面</p>
+          </div>
+          <section class="mv__panel" aria-label="モデル構造の検査結果">
+            <div class="mv__panel-head"><span>MODEL INSPECTOR</span><span id="model-summary">—</span></div>
+            <div class="mv__rows" id="model-rows"><div class="mv__k">状態</div><div class="mv__v">読み込み待ち</div></div>
+            <p class="mv__note" id="model-note">GLB を読み込むと構造を実測して表示します（表示専用・試合には未使用）。</p>
+          </section>
+        </div>
+
         <div class="ac__stage" id="avatar-stage">
           <canvas id="avatar-canvas" aria-label="3Dアバタープレビュー"></canvas>
           <div class="ac__stage-top">

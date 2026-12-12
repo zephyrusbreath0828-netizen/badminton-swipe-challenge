@@ -528,4 +528,15 @@ export class AvatarCreator {
   hide() {
     if (this.stage) this.stage.stop();
   }
+
+  /** v1.6.0: 表示切替（3Dモデルプレビュー表示中はアバター描画を止める） */
+  setActive(on) {
+    if (!this.stage || !this.stage.ok) return;
+    if (on) {
+      this.stage.resize();
+      this.stage.start();
+    } else {
+      this.stage.stop();
+    }
+  }
 }

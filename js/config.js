@@ -6,7 +6,7 @@
  */
 
 export const CONFIG = {
-  version: '1.4.0',
+  version: '1.6.0',
 
   storage: {
     key: 'bsc.v1',

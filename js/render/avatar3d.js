@@ -405,9 +405,9 @@ export class AvatarStage {
   }
 
   _fitCamera() {
-    const h = 1.75 * (this.scale || 1);
-    this.target = new THREE.Vector3(0, h * 0.52, 0);
-    this.distance = h * 1.85;
+    const h = 1.80 * (this.scale || 1);
+    this.target = new THREE.Vector3(0, h * 0.50, 0);
+    this.distance = h * 2.30;
   }
 
   setPose(name) {
@@ -513,9 +513,9 @@ export class Player3D {
     this.scene.add(this.model.root);
     this.scale = avatarMeterScale(config);
     this.shadow.scale.setScalar(this.scale);
-    const h = 1.78 * this.scale;
-    this.camera.position.set(0.9, h * 0.55, h * 1.75);
-    this.camera.lookAt(0, h * 0.50, 0);
+    const h = 1.80 * this.scale;
+    this.camera.position.set(h * 0.40, h * 0.62, h * 2.35);
+    this.camera.lookAt(0, h * 0.48, 0);
     this.renderer.setSize(this.width, this.height, false);
     this.renderer.setClearColor(0x000000, 0);
     this.dirty = true;

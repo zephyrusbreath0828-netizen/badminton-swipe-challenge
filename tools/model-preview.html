@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8" /><title>model preview</title>
+<style>
+  html,body{margin:0;background:#0b121a;font-family:system-ui,sans-serif;overflow:hidden}
+  #wrap{position:relative;width:1400px;height:1400px}
+  canvas{display:block;width:1400px;height:1400px}
+  .cap{position:absolute;color:#8fe6ff;font:600 15px/1.2 system-ui;letter-spacing:.09em}
+  #err{position:absolute;inset:0;background:#7a1020ee;color:#fff;font:13px/1.5 ui-monospace;padding:14px;white-space:pre-wrap}
+</style></head>
+<body><div id="wrap"><canvas id="c" width="1400" height="1400"></canvas>
+<div class="cap" style="left:20px;top:12px">HEAD FRONT</div>
+<div class="cap" style="left:720px;top:12px">HEAD 3/4</div>
+<div class="cap" style="left:20px;top:712px">FRONT</div>
+<div class="cap" style="left:720px;top:712px">SMASH</div>
+<div id="err" hidden></div></div>
+<script>
+(async () => {
+  try {
+    if ('serviceWorker' in navigator) {
+      const rs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(rs.map((r) => r.unregister()));
+    }
+    if (window.caches) {
+      const ks = await caches.keys();
+      await Promise.all(ks.map((k) => caches.delete(k)));
+    }
+  } catch (e) { console.log('sw reset', e); }
+})();
+</script>
+<script type="module">
+const err = document.getElementById('err');
+window.addEventListener('error', (e) => { err.hidden = false; err.textContent += e.message + '\n'; });
+import * as THREE from '../js/vendor/three.module.js';
+import { buildAvatarModel } from '../js/render/avatar_mesh.js';
+import { applyPose } from '../js/render/avatar3d.js';
+
+const base = {
+  playerName: 'Preview', faceType: 'Face01', eyeType: 'Round', hairStyle: 'Short01',
+  hairColor: 'Black', skinTone: 'Tone02', height: 178, bodyType: 'Athletic',
+  uniform: { top: 'Top01', bottom: 'Bottom01', shoes: 'Shoe01', topColor: '#ff7a45', bottomColor: '#22304a', shoeColor: '#f7f9fc' },
+  racket: 'Control', handedness: 'right',
+};
+const W = 1400, H = 1400, vw = 700, vh = 700;
+const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('c'), antialias: true, alpha: true });
+renderer.setPixelRatio(1);
+renderer.setSize(W, H, false);
+renderer.setClearColor(0x0d1620, 1);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.setScissorTest(true);
+const scene = new THREE.Scene();
+scene.add(new THREE.HemisphereLight(0xeaf6ff, 0x2b3a55, 1.5));
+const d = new THREE.DirectionalLight(0xffffff, 1.35); d.position.set(-2, 4, 3); scene.add(d);
+const r = new THREE.DirectionalLight(0x7ef0ff, 1.0); r.position.set(1, 2.5, -3); scene.add(r);
+const model = buildAvatarModel(base, { outline: true });
+scene.add(model.root);
+
+model.root.updateMatrixWorld(true);
+const hbox = new THREE.Box3().setFromObject(model.rig.head);
+const hy = (hbox.min.y + hbox.max.y) / 2;
+const hs = hbox.max.y - hbox.min.y;
+const hdist = (hs / 2) / Math.tan(15 * Math.PI / 180) * 1.45;
+const badge = document.createElement('div');
+badge.style.cssText = 'position:absolute;right:12px;bottom:10px;color:#7fe;font:600 15px ui-monospace;z-index:5';
+badge.textContent = `v1.5.0 | headY ${hbox.min.y.toFixed(2)}-${hbox.max.y.toFixed(2)} | ${hdist.toFixed(2)}m`;
+document.getElementById('wrap').appendChild(badge);
+const views = [
+  { yaw: 0.0, ty: hy, dist: hdist, pitch: 0.0, pose: 'idle' },
+  { yaw: 0.68, ty: hy, dist: hdist, pitch: 0.03, pose: 'idle' },
+  { yaw: 0.0, ty: 0.93, dist: 4.20, pitch: 0.03, pose: 'idle' },
+  { yaw: 0.55, ty: 0.93, dist: 4.20, pitch: 0.02, pose: 'smash', t: 0.9 },
+];
+views.forEach((v, i) => {
+  applyPose(model.rig, v.pose, v.t ?? 1.2);
+  const col = i % 2, row = Math.floor(i / 2);
+  const x = col * vw, y = H - (row + 1) * vh;
+  const cam = new THREE.PerspectiveCamera(30, vw / vh, 0.02, 40);
+  cam.position.set(Math.sin(v.yaw) * v.dist, v.ty + Math.sin(v.pitch) * v.dist, Math.cos(v.yaw) * v.dist);
+  cam.lookAt(0, v.ty, 0);
+  renderer.setViewport(x, y, vw, vh);
+  renderer.setScissor(x, y, vw, vh);
+  renderer.render(scene, cam);
+});
+</script></body></html>

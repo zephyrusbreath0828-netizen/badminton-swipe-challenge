@@ -6,7 +6,7 @@
  */
 
 export const CONFIG = {
-  version: '1.6.1',
+  version: '1.6.2',
 
   storage: {
     key: 'bsc.v1',
@@ -51,7 +51,7 @@ export const CONFIG = {
     accel: 34,
     reachX: 2.55,
     reachZ: 2.65,
-    maxContactY: 3.95,
+    maxContactY: 2.12,
     shoulderY: 1.5,
     bodyHeight: 1.82,
   },
@@ -143,7 +143,7 @@ export const CONFIG = {
   input: {
     minLength: 26,
     dropMaxLength: 132,
-    smashMinContactY: 1.32,
+    smashMinContactY: 1.42,
     perfectContactMin: 1.15,
     perfectContactMax: 3.15,
     cooldown: 0.14,

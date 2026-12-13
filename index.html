@@ -160,50 +160,17 @@ window.addEventListener('appinstalled', function () {
         <header class="ac__head">
           <button class="ac__icon-btn" id="btn-character-back" type="button" aria-label="ホームに戻る">&#8249;</button>
           <div class="ac__titles">
-            <p class="ac__eyebrow">AVATAR CREATOR</p>
+            <p class="ac__eyebrow">CHARACTER</p>
             <h2 class="ac__title">マイ選手</h2>
           </div>
           <button class="ac__reset" id="btn-avatar-reset" type="button">リセット</button>
         </header>
 
-        <div class="ac__views" id="char-view-tabs" role="tablist" aria-label="表示切替">
-          <button class="ac__view is-active" type="button" role="tab" aria-selected="true" data-charview="avatar">アバター編集</button>
-          <button class="ac__view" type="button" role="tab" aria-selected="false" data-charview="model">3Dモデル（試験）</button>
-          <button class="ac__view" type="button" role="tab" aria-selected="false" data-charview="shape">体形編集</button>
-        </div>
-
-        <div class="mv" id="char-model-body">
-          <div class="ac__stage mv__stage" id="model-stage">
-            <canvas id="model-canvas" aria-label="3Dモデルプレビュー"></canvas>
-            <span class="mv__status" id="model-status" data-state="idle" role="status" aria-live="polite">読み込み待ち</span>
-            <button class="mv__reset" id="btn-model-reset" type="button">正面に戻す</button>
-            <p class="ac__stage-hint">ドラッグで回転 ・ ピンチでズーム ・ ダブルタップで正面</p>
-          </div>
-          <section class="mv__panel" id="model-inspector" aria-label="モデル構造の検査結果">
-            <div class="mv__panel-head"><span>MODEL INSPECTOR</span><span id="model-summary">—</span></div>
-            <div class="mv__rows" id="model-rows"><div class="mv__k">状態</div><div class="mv__v">読み込み待ち</div></div>
-            <div class="mv__tree-wrap">
-              <p class="mv__tree-title">メッシュ階層構造</p>
-              <div class="mv__tree" id="model-tree">—</div>
-            </div>
-            <p class="mv__note" id="model-note">GLB を読み込むと構造を実測して表示します（表示専用・試合には未使用）。</p>
-          </section>
-
-          <section class="mv__panel" id="model-shape" aria-label="体形編集">
-            <div class="mv__panel-head"><span>SHAPE EDITOR</span><span id="shape-summary">基準形状</span></div>
-            <div class="mv__shape" id="model-shape-body"></div>
-            <p class="mv__note" id="shape-note">
-              身長＝全体スケール（暫定対応）、肩幅・胸囲・ウエスト・ヒップ＝頂点の帯域ワープで独立に変形します。
-              筋肉量・腕の長さ・脚の長さはボーン（スキン）が必要なため、GLB 側の対応が必要です。
-            </p>
-          </section>
-        </div>
-
         <div class="ac__stage" id="avatar-stage">
           <canvas id="avatar-canvas" aria-label="3Dアバタープレビュー"></canvas>
           <div class="ac__stage-top">
-            <span class="ac__chip" id="avatar-height-badge">172cm</span>
-            <span class="ac__chip" id="avatar-body-badge">標準</span>
+            <span class="ac__chip" id="avatar-height-badge">165cm</span>
+            <span class="ac__chip" id="avatar-body-badge">男性型</span>
             <span class="ac__chip ac__chip--hand" id="avatar-hand-badge">右利き</span>
           </div>
           <p class="ac__stage-hint">ドラッグで回転 ・ ピンチでズーム ・ ダブルタップで正面</p>

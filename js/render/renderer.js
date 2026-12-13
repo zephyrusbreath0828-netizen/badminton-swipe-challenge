@@ -6,7 +6,7 @@ import { CONFIG } from '../config.js';
 import { clamp, makeRng, TAU, easeOutCubic } from '../core/math.js';
 import { drawCharacter, PALETTES } from './character.js';
 import { Player3D } from './player3d.js';
-import { normalizeAvatar, HAIR_COLOR_HEX, bodyWidthScale, bodyHeightScale } from '../core/avatar.js';
+import { normalizeAvatar, HAIR_COLOR_HEX } from '../core/avatar.js';
 
 const COURT = CONFIG.court;
 const NET_Z = COURT.netZ;
@@ -20,14 +20,16 @@ export class Renderer {
     this.height = 0;
     this.crowd = null;
     this.stars = null;
-    this.avatar = null;      // アバター設定（null なら既定）
-    this.player3d = new Player3D();   // v1.4.0: 試合中の 3D 選手
+    this.avatar = null;      // プレイヤーのアバター設定
+    this.aiAvatar = null;    // AI 選手のアバター設定
+    this.player3d = new Player3D();   // v1.6.2: デフォルメ 3D 選手（プレイヤー / AI）
   }
 
   /** アバター設定を反映（v1.3.0） */
-  setAvatar(avatar) {
+  setAvatar(avatar, aiAvatar) {
     this.avatar = avatar ? normalizeAvatar(avatar) : null;
-    if (this.player3d) this.player3d.setAvatar(this.avatar);
+    this.aiAvatar = aiAvatar ? normalizeAvatar(aiAvatar) : null;
+    if (this.player3d) this.player3d.setCharacters(this.avatar, this.aiAvatar);
   }
 
   /** アバターの髪色・体格を反映したプレイヤーパレット */
@@ -35,13 +37,7 @@ export class Renderer {
     const base = PALETTES.player;
     if (!this.avatar) return base;
     const hair = HAIR_COLOR_HEX[this.avatar.hairColor] || HAIR_COLOR_HEX.Black;
-    const body = this.avatar.bodyType;
-    const shirt = body === 'Slim'
-      ? { shirt: '#38b6ff', shirtDark: '#1d86c4', shirtLight: '#9fdcff' }
-      : body === 'Power'
-        ? { shirt: '#7c5cff', shirtDark: '#5b3fd6', shirtLight: '#c0b0ff' }
-        : { shirt: base.shirt, shirtDark: base.shirtDark, shirtLight: base.shirtLight };
-    return Object.assign({}, base, shirt, { hair: hair.base, hairHi: hair.hi });
+    return Object.assign({}, base, { hair, hairHi: hair });
   }
 
   resize(width, height, dpr = 1) {
@@ -103,55 +99,55 @@ export class Renderer {
     this.drawCourtFloor(ctx, t);
     this.drawCourtLines(ctx);
 
-    // 着地点マーカー
     this.drawLandingMarker(ctx, game);
 
-    // AI（ネットの奥）
+    // ---- AI（ネットの奥 / 正面を向く） ----
     this.drawActorShadow(ctx, cam, game.ai.x, game.ai.z, 0.42);
-    drawCharacter(ctx, {
-      sx: cam.project(game.ai.x, 0, game.ai.z).x,
-      sy: cam.project(game.ai.x, 0, game.ai.z).y,
-      scale: cam.scaleAt(game.ai.z),
-      palette: PALETTES.ai,
-      runPhase: game.ai.runPhase,
-      moving: Math.hypot(game.ai.vx, game.ai.vz) > 0.5,
-      swingT: game.ai.swingT,
-      swingKind: game.ai.swingKind,
-      swingActive: game.ai.swingActive,
-      isAI: true,
-      handSign: game.ai.handedness === 'right' ? -1 : 1,
-      reachGlow: 0,
-    });
+    {
+      const ap = cam.project(game.ai.x, 0, game.ai.z);
+      const drew = this.player3d && this.player3d.draw(ctx, {
+        side: 'ai', x: ap.x, y: ap.y, scale: ap.s, pose: game.ai.pose(), time: t,
+      });
+      if (!drew) {
+        drawCharacter(ctx, {
+          sx: ap.x, sy: ap.y, scale: ap.s, palette: PALETTES.ai,
+          runPhase: game.ai.runPhase,
+          moving: Math.hypot(game.ai.vx, game.ai.vz) > 0.5,
+          swingT: game.ai.swingT, swingKind: game.ai.swingKind,
+          swingActive: game.ai.swingActive, isAI: true,
+          handSign: game.ai.handedness === 'right' ? -1 : 1, reachGlow: 0,
+        });
+      }
+    }
 
-    // ネット（奥が先 / 手前が後）
+    // ---- ネット ----
     const shuttleBehindNet = game.shuttle.pos.z > NET_Z;
     this.drawNet(ctx);
     if (shuttleBehindNet) this.drawShuttle(ctx, game, true);
 
-    // プレイヤー
+    // ---- プレイヤー ----
     this.drawActorShadow(ctx, cam, game.player.x, game.player.z, 0.42);
     const pp = cam.project(game.player.x, 0, game.player.z);
-    const pose3d = game.player.swingActive
-      ? (game.player.swingKind || 'forehand')
-      : (game.player.speed > 0.5 ? 'run' : (game.canHit ? 'ready' : 'idle'));
-    const drew3d = this.avatar && this.player3d && this.player3d.draw(ctx, {
-      x: pp.x, y: pp.y, scale: pp.s, pose: pose3d, time: game.time,
+    const drew3d = this.player3d && this.player3d.draw(ctx, {
+      side: 'player', x: pp.x, y: pp.y, scale: pp.s, pose: game.player.pose(), time: t,
     });
-    if (!drew3d) drawCharacter(ctx, {
-      sx: pp.x,
-      sy: pp.y,
-      scale: pp.s * (this.avatar ? bodyHeightScale(this.avatar) : 1),
-      bodyScale: this.avatar ? bodyWidthScale(this.avatar) : 1,
-      palette: this.playerPalette(),
-      runPhase: game.player.runPhase,
-      moving: game.player.speed > 0.5,
-      swingT: game.player.swingT,
-      swingKind: game.player.swingKind,
-      swingActive: game.player.swingActive,
-      isAI: false,
-      handSign: (this.avatar ? this.avatar.handedness : game.player.handedness) === 'right' ? 1 : -1,
-      reachGlow: game.canHit ? 0.6 + Math.sin(t * 12) * 0.4 : 0,
-    });
+    if (!drew3d) {
+      drawCharacter(ctx, {
+        sx: pp.x,
+        sy: pp.y,
+        scale: pp.s,
+        bodyScale: 1,
+        palette: this.playerPalette(),
+        runPhase: game.player.runPhase,
+        moving: game.player.speed > 0.5,
+        swingT: game.player.swingT,
+        swingKind: game.player.swingKind,
+        swingActive: game.player.swingActive,
+        isAI: false,
+        handSign: game.player.handedness === 'right' ? 1 : -1,
+        reachGlow: game.canHit ? 0.6 + Math.sin(t * 12) * 0.4 : 0,
+      });
+    }
 
     if (!shuttleBehindNet) this.drawShuttle(ctx, game, false);
 

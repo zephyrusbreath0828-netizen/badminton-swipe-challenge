@@ -11,8 +11,6 @@ import {
   normalizeAvatar, avatarAdjustedStats, avatarReachBonus,
 } from '../core/avatar.js';
 import { AvatarCreator } from './avatar_creator.js';
-import { ModelPreview } from '../render/model_preview.js';
-import { ShapeEditor } from './shape_editor.js';
 
 /** 能力の英語表記（要件: Speed / Stamina / Shot Accuracy / Smash Power） */
 const STAT_EN = {
@@ -62,24 +60,7 @@ export class Screens {
     });
     this.el.statList = document.getElementById('stat-list');
 
-    // 3Dモデルプレビュー（v1.6.0 試験導入 / 表示専用・試合には未使用）
-    this.modelPreview = new ModelPreview({
-      canvas: document.getElementById('model-canvas'),
-      statusEl: document.getElementById('model-status'),
-      rowsEl: document.getElementById('model-rows'),
-      summaryEl: document.getElementById('model-summary'),
-      resetBtn: document.getElementById('btn-model-reset'),
-      noteEl: document.getElementById('model-note'),
-      treeEl: document.getElementById('model-tree'),
-    });
-    this.shapeEditor = new ShapeEditor({
-      root: document.getElementById('model-shape-body'),
-      summaryEl: document.getElementById('shape-summary'),
-      preview: this.modelPreview,
-      storage: window.localStorage,
-    });
     this.charView = 'avatar';
-    this.bindCharViews();
 
     this.bind();
     this.syncSettingsUI();
@@ -174,7 +155,6 @@ export class Screens {
     if (name !== 'training') this.setTrainingCounter(false);
     if (name !== 'character') {
       if (this.avatarCreator) this.avatarCreator.hide();
-      if (this.modelPreview) this.modelPreview.setActive(false);
     }
     if (name === 'home') {
       this.game.training = false;
@@ -416,7 +396,7 @@ export class Screens {
     const abilities = deriveAbilities(eff);
     abilities.reachMul *= 1 + avatarReachBonus(this.profile.avatar);
     this.game.setAbilities(abilities);
-    if (this.renderer) this.renderer.setAvatar(this.profile.avatar);
+    if (this.renderer) this.renderer.setAvatar(this.profile.avatar, this.aiAvatar());
     this.abilities = abilities;
     return abilities;
   }
@@ -476,22 +456,8 @@ export class Screens {
   }
 
   setCharView(view) {
-    const next = ['model', 'shape'].includes(view) ? view : 'avatar';
-    const inModel = next !== 'avatar';
-    this.charView = next;
-    const root = document.querySelector('#screen-character .ac');
-    if (root) {
-      root.classList.toggle('is-model', inModel);
-      root.classList.toggle('is-shape', next === 'shape');
-    }
-    document.querySelectorAll('#char-view-tabs [data-charview]').forEach((b) => {
-      const on = b.dataset.charview === next;
-      b.classList.toggle('is-active', on);
-      b.setAttribute('aria-selected', on ? 'true' : 'false');
-    });
-    if (this.avatarCreator) this.avatarCreator.setActive(!inModel);
-    if (this.modelPreview) this.modelPreview.setActive(inModel);
-    return next;
+    this.charView = 'avatar';
+    return this.charView;
   }
 
   /* ---------------- アバター編集画面（v1.4.0） ---------------- */
@@ -563,6 +529,18 @@ export class Screens {
     this.renderCharacter();
     const meta = STAT_META[key];
     this.hud.pushToast(`${meta.label} +1 → ${res.stat}`, 'good');
+  }
+
+  /** AI 選手の見た目（プレイヤーと対になる設定） */
+  aiAvatar() {
+    const a = normalizeAvatar(this.profile.avatar);
+    return normalizeAvatar({
+      playerName: 'Rival',
+      type: a.type === 'male' ? 'female' : 'male',
+      handedness: a.handedness === 'right' ? 'left' : 'right',
+      hairColor: a.hairColor === 'Blue' ? 'Black' : 'Blue',
+      uniformColor: '#3f6bd8',
+    });
   }
 
   /* ---------------- 設定の反映 ---------------- */

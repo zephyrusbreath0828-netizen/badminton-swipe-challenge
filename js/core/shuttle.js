@@ -180,6 +180,20 @@ export class Shuttle {
     return { x, z, t: maxT, found: false };
   }
 
+  /**
+   * t 秒後の位置を解析的に予測（スイングの狙い用）
+   * @param {number} t
+   */
+  predictAt(t) {
+    if (!this.inFlight) return { x: this.pos.x, y: this.pos.y, z: this.pos.z };
+    const dt = Math.max(0, t);
+    return {
+      x: this.pos.x + this.vel.x * dt,
+      y: Math.max(0.02, this.pos.y + this.vel.y * dt - 0.5 * G * dt * dt),
+      z: this.pos.z + this.vel.z * dt,
+    };
+  }
+
   /** 着地点予測 */
   predictLanding(maxT = 6) {
     return this.predictAtHeight(0.05, maxT);

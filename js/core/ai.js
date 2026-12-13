@@ -1,10 +1,18 @@
 /**
- * AIプレイヤー
- * 難易度（初級/中級/上級）× レベルで、反応速度・移動速度・配球・ミス率が変化する。
+ * AI プレイヤー（v1.6.2）
+ * ------------------------------------------------------------------
+ * プレイヤーと同じ Animator / リグ / 接触判定を共有する。
+ *  - 落下地点を予測して移動（フットワーク）
+ *  - 打てる高さに入ったらスイング開始 → コンタクトフレームで打球
+ *  - 難易度 × レベルで反応・速度・配球・ミス率が変わる（従来仕様を維持）
  */
 import { CONFIG } from '../config.js';
-import { clamp, chance, dist, lerp, rand, easeOutCubic } from './math.js';
+import { clamp, chance, lerp, rand, easeOutCubic } from './math.js';
 import { buildAIShot } from './shot.js';
+import { Animator } from '../render/chibi/animator.js';
+import { solveBones, racketFrame } from '../render/chibi/fk.js';
+import { aimRacket } from '../render/chibi/contact.js';
+import { shotTiming } from '../render/chibi/poses.js';
 
 const A = CONFIG.ai;
 
@@ -12,9 +20,12 @@ export class AI {
   constructor(difficulty = 'normal', handedness = 'right') {
     this.difficulty = difficulty;
     this.cfg = CONFIG.difficulty[difficulty] || CONFIG.difficulty.normal;
-    this.handedness = handedness === 'right' ? 'left' : 'right'; // 相手は逆利き（見た目用）
+    this.handedness = handedness === 'right' ? 'left' : 'right';
+    this.anim = new Animator();
     this.reset(1);
   }
+
+  get hand() { return this.handedness === 'left' ? 'L' : 'R'; }
 
   setDifficulty(key) {
     this.difficulty = key;
@@ -31,14 +42,13 @@ export class AI {
     this.targetZ = A.homeZ;
     this.timer = 0;
     this.decided = false;
-    this.swingT = 1;
-    this.swingActive = false;
-    this.swingKind = 'up';
     this.runPhase = 0;
     this.idleT = 0;
+    this.facing = Math.PI;       // プレイヤー側（-Z）を向く
+    this.aimDelta = null;
+    this.anim = new Animator();
   }
 
-  /* ---- レベル補正 ---- */
   get speed() {
     const s = CONFIG.levelScaling;
     return this.cfg.speed * Math.min(1 + (this.level - 1) * s.aiSpeed, 1.5);
@@ -58,69 +68,105 @@ export class AI {
     return Math.max(0.1, this.cfg.reaction - (this.level - 1) * 0.012);
   }
 
-  swing(kind) {
-    this.swingT = 0;
-    this.swingKind = kind;
-    this.swingActive = true;
+  get swingActive() { return this.anim.isSwinging; }
+
+  get swingT() { return this.anim.swing ? this.anim.swing.t : 1; }
+
+  get swingKind() { return this.anim.swing ? this.anim.swing.type : 'forehand'; }
+
+  /** スイング開始（狙い付き） */
+  startSwing(type, targetLocal = null, yaw = null) {
+    if (this.anim.isSwinging) return false;
+    if (typeof yaw === 'number') this.facing = yaw;
+    this.anim.startSwing(type);
+    this.aimDelta = null;
+    if (targetLocal) {
+      const contact = Animator.contactPose(type);
+      const aimed = aimRacket({ ...contact, yaw: 0 }, this.hand, targetLocal);
+      const delta = {};
+      for (const bone of [`upperArm${this.hand}`, `foreArm${this.hand}`, `hand${this.hand}`]) {
+        const a = aimed.pose.rot[bone] || { x: 0, y: 0, z: 0 };
+        const b = contact.rot[bone] || { x: 0, y: 0, z: 0 };
+        delta[bone] = { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z };
+      }
+      this.aimDelta = delta;
+    }
+    return true;
+  }
+
+  pose() {
+    const p = this.anim.pose;
+    if (!this.aimDelta) return { ...p, yaw: this.facing };
+    const rot = { ...p.rot };
+    for (const bone of Object.keys(this.aimDelta)) {
+      const cur = rot[bone] || { x: 0, y: 0, z: 0 };
+      const d = this.aimDelta[bone];
+      rot[bone] = { x: cur.x + d.x, y: cur.y + d.y, z: cur.z + d.z };
+    }
+    return { ...p, rot, yaw: this.facing };
+  }
+
+  contactFrame() {
+    const face = racketFrame(solveBones(this.pose()), this.hand);
+    return {
+      local: face.center,
+      world: [face.center[0] + this.x, face.center[1], face.center[2] + this.z],
+      normal: face.normal,
+    };
+  }
+
+  consumeContact() {
+    return this.anim.consumeContact();
   }
 
   /**
-   * @param {number} dt
-   * @param {import('./shuttle.js').Shuttle} shuttle
-   * @param {import('./player.js').Player} player
-   * @param {number} speedScale
-   * @returns {object|null} ショット指示（null なら何もしない）
+   * @returns {object|null} 打球指示（スイング開始時に返す）
    */
   update(dt, shuttle, player, speedScale = 1) {
     this.idleT += dt;
-
-    if (this.swingActive) {
-      this.swingT += dt / 0.26;
-      if (this.swingT >= 1) {
-        this.swingT = 1;
-        this.swingActive = false;
-      }
-    }
-
     const netZ = CONFIG.court.netZ;
     const incoming = shuttle.inFlight && shuttle.lastHitter === 'player' && shuttle.pos.z > netZ - 0.1;
 
     if (!incoming) {
-      // ホームポジションへ戻る
       this.targetX = 0;
       this.targetZ = A.homeZ;
       this.timer = 0;
       this.decided = false;
       this._move(dt);
+      this._animate(dt);
       return null;
     }
 
     this.timer += dt;
-
-    // 落下予測地点へ移動（打ちやすい高さで迎える）
-    const pred = shuttle.predictAtHeight(2.15, 5);
+    const pred = shuttle.predictAtHeight(2.05, 5);
     const gx = pred.found ? pred.x : shuttle.pos.x;
     const gz = pred.found ? pred.z : shuttle.pos.z;
     this.targetX = clamp(gx, -A.reachX, A.reachX);
     this.targetZ = clamp(gz + 0.25, A.minZ, A.maxZ);
     this._move(dt);
 
-    if (!this.decided && this.timer >= this.reaction) {
-      this.decided = true;
-    }
+    if (!this.decided && this.timer >= this.reaction) this.decided = true;
 
     const inReach =
-      shuttle.pos.z > netZ + 0.35 &&
-      Math.abs(shuttle.pos.z - this.z) <= A.reachZ &&
-      Math.abs(shuttle.pos.x - this.x) <= A.reachX + 0.35 &&
-      shuttle.pos.y <= 3.4 &&
-      shuttle.pos.y >= 0.35 &&
-      shuttle.vel.z > -0.5;
+      shuttle.pos.z > netZ + 0.3
+      && Math.abs(shuttle.pos.z - this.z) <= A.reachZ
+      && Math.abs(shuttle.pos.x - this.x) <= A.reachX + 0.3
+      && shuttle.pos.y <= 2.55
+      && shuttle.pos.y >= 0.3
+      && shuttle.vel.z > -0.5;
 
-    if (this.decided && inReach && !this.swingActive) {
+    this._animate(dt);
+
+    // コンタクトの 0.16 秒前からスイングを開始して、打点とアニメを一致させる
+    if (this.decided && inReach && !this.anim.isSwinging && shuttle.pos.y < 2.6) {
       return this._makeShot(shuttle, player, speedScale);
     }
     return null;
+  }
+
+  _animate(dt) {
+    this.anim.setMotion({ vx: this.vx, vz: this.vz });
+    this.anim.update(dt);
   }
 
   _move(dt) {
@@ -139,14 +185,17 @@ export class AI {
     this.x = clamp(this.x + this.vx * dt, -A.reachX - 0.6, A.reachX + 0.6);
     this.z = clamp(this.z + this.vz * dt, A.minZ, A.maxZ);
     this.runPhase += dt * (2 + Math.hypot(this.vx, this.vz) * 1.1);
+
+    // 向き: シャトル（またはプレイヤー）方向
+    const wantYaw = Math.atan2(-this.x, -this.z) * 0.35;
+    this.facing += (wantYaw - this.facing) * Math.min(1, dt * 2.5);
   }
 
   _makeShot(shuttle, player, speedScale) {
     const contactY = shuttle.pos.y;
     const def = CONFIG.shots;
-    const overHead = contactY > 1.9;
+    const overHead = contactY > 1.75;
 
-    // 状況に応じたショット選択
     let type = 'clear';
     const r = Math.random();
     if (overHead) {
@@ -162,7 +211,6 @@ export class AI {
       type = r < 0.75 ? 'clear' : 'drive';
     }
 
-    // 配球: プレイヤーの逆側を狙う
     const away = player.x > 0 ? -1 : 1;
     const placement = this.placement;
     const baseX = away * (1.0 + placement * 1.45);
@@ -171,7 +219,6 @@ export class AI {
       -CONFIG.court.playHalfWidth, CONFIG.court.playHalfWidth,
     );
 
-    // 深さ（相手コート = 手前側なので z を反転して狙う）
     const shotDef = def[type];
     let far = lerp(shotDef.depth[0], shotDef.depth[1], rand(0.35, 1));
     if (type === 'clear') far = lerp(11.6, 12.9, placement * 0.75 + rand(0, 0.3));
@@ -179,17 +226,12 @@ export class AI {
     if (type === 'smash') far = lerp(8.2, 10.4, rand(0, 1));
     let tz = CONFIG.court.length - far;
 
-    // ミス（ネット / アウト）
     const error = chance(this.errorRate) && this.level > 1 ? true : chance(this.errorRate * 0.55);
     let netFault = false;
     let out = false;
     if (error) {
-      if (chance(this.cfg.netTolerance)) {
-        netFault = true;
-      } else {
-        out = true;
-        tz = -rand(0.25, 1.1);
-      }
+      if (chance(this.cfg.netTolerance)) netFault = true;
+      else { out = true; tz = -rand(0.25, 1.1); }
     }
 
     const shot = buildAIShot({
@@ -202,13 +244,26 @@ export class AI {
     shot.owner = 'ai';
     shot.netFault = netFault;
     shot.out = shot.out || out;
-    shot.from = { ...shuttle.pos };
 
-    this.swing(type === 'smash' ? 'down' : type === 'drive' ? 'side' : 'up');
+    // スイング開始（コンタクト時点の予測位置へ狙いを合わせる）
+    const timing = shotTiming(type);
+    const pred = shuttle.predictAt(timing.duration * timing.contact);
+    const aimY = Math.max(0.45, Math.min(pred.y, 2.0));
+    const local = [pred.x - this.x, aimY, pred.z - this.z];
+    const yaw = Math.atan2(local[0], local[2]);
+    const rotated = rotateY([local[0], local[1], local[2]], -yaw);
+    this.startSwing(type, rotated, yaw);
+    shot.swingType = type;
+    shot.from = { ...shuttle.pos };
     return shot;
   }
 
   get swingEase() {
     return easeOutCubic(this.swingT);
   }
+}
+
+function rotateY(p, a) {
+  const c = Math.cos(a); const s = Math.sin(a);
+  return [p[0] * c + p[2] * s, p[1], -p[0] * s + p[2] * c];
 }

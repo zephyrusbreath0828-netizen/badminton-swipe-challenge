@@ -1,6 +1,11 @@
 /**
- * ゲーム本体（状態機械 / ラリー進行 / スコア）
- * DOMに依存しない。UIへはイベントで通知する。
+ * ゲーム本体（状態機械 / ラリー進行 / スコア） v1.6.2
+ * ------------------------------------------------------------------
+ * v1.6.2: スイングはアニメーションのコンタクトフレームで判定する。
+ *   スワイプ → スイング開始（シャトルの到達点にラケットを合わせる）
+ *   → コンタクトフレームでラケットフェイスとシャトルの距離を実測
+ *   → 接触していればフェイス位置から打球、離れていれば空振り
+ * 描画と判定は同じ FK なので、アニメと打球判定がズレない。
  */
 import { CONFIG } from './config.js';
 import { Camera } from './core/camera.js';
@@ -11,8 +16,14 @@ import { Effects } from './core/effects.js';
 import { resolveServe, resolvePlayerShot } from './core/shot.js';
 import { clamp, rand, chance } from './core/math.js';
 import { deriveAbilities, effectiveModifiers, BASE_ABILITIES } from './core/training.js';
+import { shotTiming } from './render/chibi/poses.js';
 
 const COURT = CONFIG.court;
+
+/** ラケットのフェイスとシャトルの接触許容距離（m） */
+export const CONTACT_REACH = 0.85;
+/** 打点として狙える最大高さ（リグの物理リーチ） */
+export const CONTACT_MAX_Y = 2.12;
 
 export class Game {
   constructor({ settings, audio, storage } = {}) {
@@ -24,32 +35,34 @@ export class Game {
     this.audio = audio || null;
     this.storage = storage || null;
 
-    /* 育成（v1.2.0） */
-    this.abilities = BASE_ABILITIES;   // 育成パラメータ由来の倍率
+    this.abilities = BASE_ABILITIES;
     this.mods = effectiveModifiers(0, BASE_ABILITIES);
-    this.training = false;             // 練習モード（報酬・リザルトなし）
+    this.training = false;
 
-    this.phase = 'home';       // home | serve | rally | freeze | result
+    this.phase = 'home';
     this.paused = false;
     this.demo = true;
     this.phaseTimer = 0;
-    this.pending = null;       // result | serve
+    this.pending = null;
     this.time = 0;
     this.hitCooldown = 0;
     this.canHit = false;
     this.result = null;
     this.lastShot = null;
     this.lastShotAt = 0;
-    this.swipeTrail = [];      // 描画用（スクリーン座標）
+    this.swipeTrail = [];
     this.shake = { x: 0, y: 0 };
+
+    this.pendingHit = null;     // スイング進行中
+    this.pendingStart = null;   // スイング開始待ち（打点まで時間を合わせる）
+    this.pendingServe = null;
+    this.pendingAIShot = null;
+    this.lastContact = null;    // 直近の接触情報（検証・UI 用）
 
     this.listeners = {};
     this.resetRun();
   }
 
-  /* ------------------------------------------------------------------ */
-  /* イベント                                                            */
-  /* ------------------------------------------------------------------ */
   on(evt, fn) {
     (this.listeners[evt] ||= []).push(fn);
     return this;
@@ -63,14 +76,12 @@ export class Game {
     }
   }
 
-  /** 育成パラメータを反映（試合開始時・強化直後に呼ぶ） */
   setAbilities(abilities) {
     this.abilities = abilities || BASE_ABILITIES;
     this.refreshMods();
     return this.abilities;
   }
 
-  /** ラリー数と疲労を加味した実効補正を再計算 */
   refreshMods() {
     this.mods = effectiveModifiers(this.rally, this.abilities);
     this.player.setAbilities({ speedMul: this.mods.speedMul, reachMul: this.mods.reachMul });
@@ -80,12 +91,8 @@ export class Game {
 
   setSettings(settings) {
     if (!settings) return;
-    if (settings.handedness) {
-      this.player.setHandedness(settings.handedness);
-    }
-    if (settings.difficulty) {
-      this.ai.setDifficulty(settings.difficulty);
-    }
+    if (settings.handedness) this.player.setHandedness(settings.handedness);
+    if (settings.difficulty) this.ai.setDifficulty(settings.difficulty);
     this.ai.handedness = settings.handedness === 'right' ? 'left' : 'right';
   }
 
@@ -101,6 +108,11 @@ export class Game {
     this.returns = 0;
     this.winners = 0;
     this.hitCooldown = 0;
+    this.pendingHit = null;
+    this.pendingStart = null;
+    this.pendingServe = null;
+    this.pendingAIShot = null;
+    this.lastContact = null;
     this.effects.clear();
     this.player.reset();
     this.ai.reset(1);
@@ -109,7 +121,6 @@ export class Game {
     this.lastShot = null;
   }
 
-  /** ホーム画面のアトラクト（自動ラリー） */
   startDemo() {
     this.resetRun();
     this.demo = true;
@@ -119,7 +130,6 @@ export class Game {
     this.beginServe();
   }
 
-  /** プレイ開始 */
   startRun() {
     this.resetRun();
     this.training = false;
@@ -132,7 +142,6 @@ export class Game {
     this.emit('state', { phase: this.phase, demo: false });
   }
 
-  /** 練習モード（スコア・報酬・リザルトなし／ラリー継続重視） */
   startTraining() {
     this.resetRun();
     this.demo = false;
@@ -179,8 +188,13 @@ export class Game {
     this.phase = 'serve';
     this.phaseTimer = 0;
     this.rally = 0;
-    this.shuttle.hold(this.player.x + 0.32, 1.08, this.player.z + 0.26);
+    this.pendingHit = null;
+    this.pendingStart = null;
+    this.pendingServe = null;
     this.player.setTarget(this.player.x * 0.6, CONFIG.player.homeZ);
+    this.player.facing = 0;
+    const hold = this.player.handHold();
+    this.shuttle.hold(hold[0], Math.max(hold[1], 0.95), hold[2]);
     this.hitCooldown = 0;
     if (!this.demo) this.emit('state', { phase: 'serve', demo: false, training: this.training });
     this.emit('serve', {});
@@ -208,6 +222,7 @@ export class Game {
     this.tryHit(swipe);
   }
 
+  /** サーブ: スワイプ → サービスモーション → コンタクトで打つ */
   tryServe(swipe) {
     const shot = resolveServe({
       swipe,
@@ -220,26 +235,26 @@ export class Game {
       this.emit('toast', { text: shot.reason, tone: 'warn' });
       return;
     }
+    if (this.pendingServe || this.player.swingActive) return;
 
-    this.player.swing('up');
-    this.player.onHit();
-    const from = { x: this.shuttle.pos.x, y: Math.max(this.shuttle.pos.y, 0.75), z: this.shuttle.pos.z };
-    this.launchShot(shot, from, 'player');
-    this.phase = 'rally';
-    this.phaseTimer = 0;
-    this.rally = 0;
-    if (!this.demo) this.emit('state', { phase: 'rally', demo: false, training: this.training });
-    this.emit('shot', { ...shot, owner: 'player', isServe: true });
+    const yaw = 0;
+    const target = [0, 0.95, 0.55];
+    this.player.startSwing('serve', target, yaw);
+    this.pendingServe = { shot, fired: false };
+    if (this.audio) this.audio.swing();
   }
 
+  /**
+   * スワイプ → スイング開始（シャトルの到達点にラケットを合わせる）
+   */
   tryHit(swipe) {
     if (this.hitCooldown > 0) return;
+    if (this.pendingHit || this.player.swingActive) return;
     const s = this.shuttle;
     if (!s.inFlight || s.lastHitter === 'player') return;
 
     if (!this.player.canReach(s)) {
-      // 打点外 = 空振り
-      this.player.swing('up');
+      this.player.startSwing('forehand');
       this.hitCooldown = CONFIG.input.whiffCooldown;
       if (this.audio) this.audio.swing();
       this.emit('toast', { text: '空振り…', tone: 'warn' });
@@ -259,23 +274,81 @@ export class Game {
       fatigue: mods.fatigue,
     });
 
-    // スマッシュ威力（育成）で球速が上がる
     if (shot.type === 'smash') shot.flight *= (mods.smashFlightMul || 1);
 
-    const kind = shot.type === 'smash' ? 'down' : shot.type === 'drive' ? 'side' : 'up';
-    this.player.swing(kind);
-    this.player.onHit();
+    // 打点の高さに合わせてスイング開始を遅らせる（高いシャトルは降りてくるのを待つ）
+    const timing = shotTiming(shot.type);
+    const delay = timing.duration * timing.contact;
+    const reach = s.predictAtHeight(1.9, 3.2);
+    const wait = reach.found ? Math.max(0, reach.t - delay) : 0;
     this.hitCooldown = CONFIG.input.cooldown;
+    if (wait > 0.03) {
+      this.pendingStart = { shot, wait: Math.min(wait, 0.75) };
+    } else {
+      this.beginSwingAt(shot);
+    }
+    if (this.audio) this.audio.swing();
+  }
 
-    const from = { x: s.pos.x, y: Math.max(s.pos.y, 0.55), z: s.pos.z };
+  /** 予測した打点へラケットを合わせてスイング開始 */
+  beginSwingAt(shot) {
+    const timing = shotTiming(shot.type);
+    const delay = timing.duration * timing.contact;
+    const pred = this.shuttle.predictAt(delay);
+    const aimY = Math.min(pred.y, CONTACT_MAX_Y);
+    const dx = pred.x - this.player.x;
+    const dz = pred.z - this.player.z;
+    const yaw = Math.atan2(dx, dz) * 0.55;
+    const localTarget = rotateY([dx, aimY, dz], -yaw);
+    if (!this.player.startSwing(shot.type, localTarget, yaw)) return;
+    this.pendingHit = { shot, fired: false, aim: localTarget, pred };
+    this.emit('swing', { type: shot.type, aim: localTarget, yaw });
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* コンタクト処理                                                      */
+  /* ------------------------------------------------------------------ */
+  /** プレイヤーのコンタクトフレーム */
+  resolvePlayerContact() {
+    const ph = this.pendingHit;
+    if (!ph) return;
+    const frame = this.player.contactFrame();
+    const s = this.shuttle;
+    const d = Math.hypot(
+      frame.world[0] - s.pos.x,
+      frame.world[1] - s.pos.y,
+      frame.world[2] - s.pos.z,
+    );
+    this.lastContact = {
+      owner: 'player', type: ph.shot.type,
+      distance: +d.toFixed(3),
+      racket: frame.world.map((v) => +v.toFixed(2)),
+      shuttle: [s.pos.x, s.pos.y, s.pos.z].map((v) => +v.toFixed(2)),
+      time: +this.time.toFixed(2),
+    };
+    this.emit('contact', this.lastContact);
+
+    if (d > CONTACT_REACH) {
+      // ラケットが届いていない → 空振り
+      this.pendingHit = null;
+      if (this.audio) this.audio.miss();
+      this.emit('toast', { text: '空振り…', tone: 'warn' });
+      return;
+    }
+
+    const shot = ph.shot;
+    const from = {
+      x: clamp(frame.world[0], -COURT.playHalfWidth, COURT.playHalfWidth),
+      y: Math.max(frame.world[1], 0.5),
+      z: clamp(frame.world[2], 0.2, COURT.length - 0.2),
+    };
+    this.player.onHit();
+    this.pendingHit = null;
 
     if (shot.fault) {
-      // 打点ミス -> ネットへ
       this.launchShot(
         { ...shot, target: { x: s.pos.x * 0.4, z: COURT.netZ - 0.5 }, flight: 0.5 },
-        from,
-        'player',
-        { avoidNet: false },
+        from, 'player', { avoidNet: false },
       );
       if (this.audio) this.audio.miss();
       this.emit('toast', { text: shot.faultMessage, tone: 'bad' });
@@ -284,19 +357,17 @@ export class Game {
 
     this.launchShot(shot, from, 'player');
 
-    // 得点
     this.rally += 1;
     this.maxRally = Math.max(this.maxRally, this.rally);
     this.returns += 1;
 
     if (shot.type === 'smash') {
       this.smashes += 1;
+      const mods = this.mods || BASE_ABILITIES;
       const smashPts = Math.round(
         (CONFIG.scoring.returnPoints + CONFIG.scoring.smashBonus) * (mods.smashScoreMul || 1),
       );
-      this.addScore(smashPts, {
-        label: 'スマッシュ成功', sub: `+${smashPts}`, tone: 'smash',
-      });
+      this.addScore(smashPts, { label: 'スマッシュ成功', sub: `+${smashPts}`, tone: 'smash' });
       this.effects.addShake(1);
       if (this.audio) this.audio.hit('smash');
     } else {
@@ -311,15 +382,42 @@ export class Game {
     if (this.audio) this.audio.point();
   }
 
+  /** サーブのコンタクトフレーム */
+  resolveServeContact() {
+    const ps = this.pendingServe;
+    if (!ps) return;
+    const frame = this.player.contactFrame();
+    const shot = ps.shot;
+    const from = {
+      x: frame.world[0],
+      y: Math.max(frame.world[1], 0.55),
+      z: frame.world[2],
+    };
+    this.pendingServe = null;
+    this.player.onHit();
+    this.shuttle.launch(from, { x: shot.target.x, z: shot.target.z, y: 0.06 }, shot.flight, {
+      owner: 'player', type: 'serve', avoidNet: true,
+    });
+    this.phase = 'rally';
+    this.phaseTimer = 0;
+    this.rally = 0;
+    this.lastContact = {
+      owner: 'player', type: 'serve',
+      racket: frame.world.map((v) => +v.toFixed(2)),
+      shutter: 'serve',
+    };
+    this.emit('contact', this.lastContact);
+    if (!this.demo) this.emit('state', { phase: 'rally', demo: false, training: this.training });
+    this.emit('shot', { ...shot, owner: 'player', isServe: true });
+    if (this.audio) this.audio.hit('serve');
+  }
+
   launchShot(shot, from, owner, opts = {}) {
     this.effects.onShot(shot.type, from);
     this.effects.onHit(from, shot.type === 'smash');
-    this.shuttle.launch(
-      from,
-      { x: shot.target.x, z: shot.target.z, y: 0.06 },
-      shot.flight,
-      { owner, type: shot.type, avoidNet: opts.avoidNet !== false },
-    );
+    this.shuttle.launch(from, { x: shot.target.x, z: shot.target.z, y: 0.06 }, shot.flight, {
+      owner, type: shot.type, avoidNet: opts.avoidNet !== false,
+    });
     this.lastShot = shot;
     this.lastShotAt = this.time;
     this.canHit = false;
@@ -329,28 +427,53 @@ export class Game {
   /* AI                                                                  */
   /* ------------------------------------------------------------------ */
   performAIShot(action) {
-    const from = { x: action.from.x, y: Math.max(action.from.y, 0.6), z: action.from.z };
+    this.pendingAIShot = { action, fired: false };
+  }
+
+  resolveAIContact() {
+    const p = this.pendingAIShot;
+    if (!p) return;
+    const action = p.action;
+    const frame = this.ai.contactFrame();
+    const dist = Math.hypot(
+      frame.world[0] - this.shuttle.pos.x,
+      frame.world[1] - this.shuttle.pos.y,
+      frame.world[2] - this.shuttle.pos.z,
+    );
+    this.lastContact = {
+      owner: 'ai', type: action.type,
+      distance: +dist.toFixed(3),
+      racket: frame.world.map((v) => +v.toFixed(2)),
+      shuttle: [this.shuttle.pos.x, this.shuttle.pos.y, this.shuttle.pos.z].map((v) => +v.toFixed(2)),
+      time: +this.time.toFixed(2),
+    };
+    this.emit('contact', this.lastContact);
+    this.pendingAIShot = null;
+
+    // ラケットが届いていない場合は空振り（そのまま落ちて失点）
+    if (dist > CONTACT_REACH * 1.35) {
+      this.emit('aishot', { type: 'miss', label: '空振り', owner: 'ai' });
+      return;
+    }
+
+    const from = {
+      x: frame.world[0],
+      y: Math.max(frame.world[1], 0.45),
+      z: frame.world[2],
+    };
     if (action.netFault) {
-      this.shuttle.launch(
-        from,
-        { x: action.target.x * 0.6, z: COURT.netZ + 0.45, y: 0.4 },
-        0.55,
-        { owner: 'ai', type: 'clear', avoidNet: false },
-      );
+      this.shuttle.launch(from, { x: action.target.x * 0.6, z: COURT.netZ + 0.45, y: 0.4 }, 0.55, {
+        owner: 'ai', type: 'clear', avoidNet: false,
+      });
     } else {
-      this.shuttle.launch(
-        from,
-        { x: action.target.x, z: action.target.z, y: 0.06 },
-        action.flight,
-        { owner: 'ai', type: action.type, avoidNet: true },
-      );
+      this.shuttle.launch(from, { x: action.target.x, z: action.target.z, y: 0.06 }, action.flight, {
+        owner: 'ai', type: action.type, avoidNet: true,
+      });
     }
     this.effects.onShot(action.type, from);
     this.effects.onHit(from, action.type === 'smash');
     if (this.audio) this.audio.hit(action.type);
-    this.emit('aishot', {
-      type: action.type, label: action.label, owner: 'ai',
-    });
+    this.emit('aishot', { type: action.type, label: action.label, owner: 'ai' });
   }
 
   /* ------------------------------------------------------------------ */
@@ -364,7 +487,6 @@ export class Game {
     while (this.level < targetLevel) {
       this.level += 1;
       this.ai.reset(this.level);
-      this.ai.x = this.ai.x;
       if (this.audio) this.audio.levelUp();
       this.emit('levelup', { level: this.level });
     }
@@ -376,6 +498,7 @@ export class Game {
   endRally(kind, message, tone = 'normal') {
     if (this.phase === 'freeze') return;
 
+    this.pendingStart = null;
     if (this.demo) {
       this.phase = 'freeze';
       this.phaseTimer = 0;
@@ -384,7 +507,6 @@ export class Game {
       return;
     }
 
-    // 練習モード: ミスしても終了せずサーブから再開
     if (this.training) {
       this.phase = 'freeze';
       this.phaseTimer = 0;
@@ -409,7 +531,6 @@ export class Game {
       return;
     }
 
-    // プレイヤーのミス / ファウル -> リザルト
     if (this.audio) this.audio.miss();
     this.emit('callout', { title: message || 'ラリー終了', tone: 'bad' });
     this.phase = 'freeze';
@@ -427,7 +548,6 @@ export class Game {
       smashes: this.smashes,
       returns: this.returns,
       winners: this.winners,
-      // 勝利判定（既定: ウィナー3本以上）
       win: this.winners >= CONFIG.training.winWinners,
       training: false,
       date: Date.now(),
@@ -483,7 +603,6 @@ export class Game {
     this.effects.update(dt);
     this.canHit = this.phase === 'rally' && this.player.canReach(this.shuttle);
 
-    // スワイプ軌跡のフェード
     if (this.swipeTrail.length) {
       const limit = this.time - CONFIG.input.trailLife;
       while (this.swipeTrail.length && this.swipeTrail[0].t < limit) this.swipeTrail.shift();
@@ -491,29 +610,27 @@ export class Game {
   }
 
   updateServe(dt) {
-    // サーブ待ち: 手元でシャトルを保持
     const p = this.player;
     p.setTarget(p.x * 0.5, CONFIG.player.homeZ);
     p.update(dt);
 
+    // トス: 手の位置にシャトルを保持
     const hold = this.shuttle;
     if (hold.held) {
-      const sway = Math.sin(this.time * 2.4) * 0.02;
-      hold.pos.x = p.x + 0.32 + sway;
-      hold.pos.y = 1.08 + Math.sin(this.time * 2.8) * 0.035;
-      hold.pos.z = p.z + 0.26;
+      const hand = p.handHold();
+      hold.pos.x = hand[0];
+      hold.pos.y = Math.max(hand[1], 0.95) + Math.sin(this.time * 2.6) * 0.02;
+      hold.pos.z = hand[2];
       hold.tickHold(dt);
     }
 
+    // サーブのコンタクト
+    if (this.pendingServe && p.consumeContact()) this.resolveServeContact();
+
     this.ai.update(dt, hold, p, this.speedScale);
 
-    if (this.phase === 'serve' && this.phaseTimer > 0.35 && !this.shuffleHandled) {
-      this.shuffleHandled = true;
-    }
-
-    // デモ / 放置時は自動サーブ
     const autoServe = this.demo ? 1.1 : 9.0;
-    if (this.phaseTimer > autoServe) {
+    if (this.phaseTimer > autoServe && !this.pendingServe) {
       const fake = { len: 170, speed: 1.15, up: 1, side: 0, dx: rand(-16, 16), dy: -170, valid: true };
       this.tryServe(fake);
     }
@@ -523,25 +640,39 @@ export class Game {
     const s = this.shuttle;
     const p = this.player;
 
-    // --- プレイヤー自動移動 ---
     if (s.inFlight && s.lastHitter === 'ai') {
       const pred = s.predictAtHeight(1.25, 5.5);
       const handSign = p.handedness === 'right' ? 1 : -1;
       if (pred.found) {
-        p.setTarget(pred.x - 0.3 * handSign, clamp(pred.z - 0.15, CONFIG.player.minZ, CONFIG.player.maxZ));
+        p.setTarget(pred.x - 0.42 * handSign, clamp(pred.z - 0.38, CONFIG.player.minZ, CONFIG.player.maxZ));
       } else {
         p.setTarget(s.pos.x, clamp(s.pos.z - 0.5, CONFIG.player.minZ, CONFIG.player.maxZ));
       }
+      p.faceToward(s.pos.x, s.pos.z);
     } else {
       p.setTarget(p.x * 0.82, CONFIG.player.homeZ - 0.15);
     }
     p.update(dt);
 
-    // --- AI ---
+    // スイング開始待ち → 打点に合わせて開始
+    if (this.pendingStart) {
+      this.pendingStart.wait -= dt;
+      if (this.pendingStart.wait <= 0) {
+        const ps = this.pendingStart;
+        this.pendingStart = null;
+        this.beginSwingAt(ps.shot);
+      }
+    }
+
+    // プレイヤーのコンタクト判定
+    if (this.pendingHit && p.consumeContact()) this.resolvePlayerContact();
+
+    // AI
     const action = this.ai.update(dt, s, p, this.speedScale);
     if (action) this.performAIShot(action);
+    if (this.pendingAIShot && this.ai.consumeContact()) this.resolveAIContact();
 
-    // --- シャトル ---
+    // シャトル
     const ev = s.update(dt);
     if (ev.net) {
       if (this.audio) this.audio.net();
@@ -552,14 +683,13 @@ export class Game {
       return;
     }
 
-    // --- デモ時の自動スイング ---
+    // デモ: 自動スイング
     if (this.demo && this.canPlayDemoHit()) {
       const shotKind = chance(0.3) ? 'smash' : chance(0.5) ? 'clear' : 'drop';
       const fake = this.makeFakeSwipe(shotKind);
       this.tryHit(fake);
     }
 
-    // --- コート外へ抜けた場合 ---
     if (s.pos.z < -1.2 || s.pos.z > 15 || Math.abs(s.pos.x) > 6) {
       this.onLanded({ x: s.pos.x, z: s.pos.z, landed: true, net: false });
     }
@@ -569,21 +699,15 @@ export class Game {
     const s = this.shuttle;
     if (!s.inFlight || s.lastHitter === 'player') return false;
     if (this.hitCooldown > 0) return false;
+    if (this.pendingHit) return false;
     if (!this.player.canReach(s)) return false;
-    // 高すぎるうちは待つ（打点へ降りてきたら打つ）
-    return s.pos.y < 2.5 && s.vel.y < 0.2;
+    return s.pos.y < 2.1 && s.vel.y < 0.2;
   }
 
   makeFakeSwipe(kind) {
-    if (kind === 'smash') {
-      return { len: 150, speed: 1.7, up: -0.9, side: 0.2, dx: 30, dy: 140, valid: true };
-    }
-    if (kind === 'drive') {
-      return { len: 170, speed: 1.6, up: 0.1, side: 0.95, dx: 160, dy: 20, valid: true };
-    }
-    if (kind === 'drop') {
-      return { len: 90, speed: 0.7, up: 0.98, side: 0.1, dx: 10, dy: -85, valid: true };
-    }
+    if (kind === 'smash') return { len: 150, speed: 1.7, up: -0.9, side: 0.2, dx: 30, dy: 140, valid: true };
+    if (kind === 'drive') return { len: 170, speed: 1.6, up: 0.1, side: 0.95, dx: 160, dy: 20, valid: true };
+    if (kind === 'drop') return { len: 90, speed: 0.7, up: 0.98, side: 0.1, dx: 10, dy: -85, valid: true };
     return { len: 240, speed: 1.5, up: 0.97, side: 0.1, dx: 20, dy: -230, valid: true };
   }
 
@@ -597,35 +721,24 @@ export class Game {
     if (this.audio && !s.netHit) this.audio.land();
 
     if (hitter === 'player') {
-      if (onAISide && inBounds) {
-        this.endRally('winner', 'ウィナー！ AIが返せない', 'good');
-      } else if (!inBounds) {
-        this.endRally('fault', 'アウト…', 'bad');
-      } else {
-        this.endRally('fault', s.netHit ? 'ネット…' : '届かなかった…', 'bad');
-      }
+      if (onAISide && inBounds) this.endRally('winner', 'ウィナー！ AIが返せない', 'good');
+      else if (!inBounds) this.endRally('fault', 'アウト…', 'bad');
+      else this.endRally('fault', s.netHit ? 'ネット…' : '届かなかった…', 'bad');
     } else if (hitter === 'ai') {
-      if (onAISide || !inBounds) {
-        this.endRally('winner', 'ウィナー！ AIのミス', 'good');
-      } else {
-        this.endRally('miss', s.netHit ? 'ネット…' : '取れなかった…', 'bad');
-      }
+      if (onAISide || !inBounds) this.endRally('winner', 'ウィナー！ AIのミス', 'good');
+      else this.endRally('miss', s.netHit ? 'ネット…' : '取れなかった…', 'bad');
     } else {
       this.endRally('miss', 'ラリー終了', 'bad');
     }
   }
 
   updateFreeze(dt) {
-    // 余韻のあと次へ
     this.shuttle.update(dt);
     this.player.update(dt);
     this.ai.update(dt, this.shuttle, this.player, this.speedScale);
     if (this.phaseTimer > (this.pending === 'result' ? 1.15 : 0.8)) {
-      if (this.pending === 'result') {
-        this.finishRun();
-      } else {
-        this.beginServe();
-      }
+      if (this.pending === 'result') this.finishRun();
+      else this.beginServe();
     }
   }
 
@@ -633,4 +746,10 @@ export class Game {
     this.player.update(dt);
     this.ai.update(dt, this.shuttle, this.player, this.speedScale);
   }
+}
+
+export function rotateY(p, a) {
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  return [p[0] * c + p[2] * s, p[1], -p[0] * s + p[2] * c];
 }

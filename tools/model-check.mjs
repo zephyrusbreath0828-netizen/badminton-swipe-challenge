@@ -100,9 +100,9 @@ check('読み込み状態の表示要素がある', /id="model-status"/.test(htm
 check('正面リセットボタンがある', /id="btn-model-reset"/.test(html));
 check('構造検査パネルがある', /id="model-rows"/.test(html) && /MODEL INSPECTOR/.test(html));
 
-check('ドラッグ回転（pointermove で yaw 更新）', /pointermove/.test(preview) && /this\.yaw -=/.test(preview));
-check('ピンチズーム（2点間距離）', /_pinchDist/.test(preview) && /this\._pinchDist\(\)/.test(preview));
-check('ダブルタップで正面リセット', /now - last\.t < 320/.test(preview) && /reset\(\)/.test(preview));
+check('OrbitControls が回転を処理', /new OrbitControls\(this\.camera, this\.canvas\)/.test(preview));
+check('OrbitControls がズームを処理', /enableZoom = true/.test(preview));
+check('「正面に戻す」ボタンが reset() を呼ぶ', /this\.resetBtn\.addEventListener\('click', \(\) => this\.reset\(\)\)/.test(preview));
 check('読み込み進捗を表示', /読み込み中 \$\{pct\}%/.test(preview));
 
 check('inspectGltf をエクスポート', /export function inspectGltf/.test(preview));
@@ -114,14 +114,14 @@ check('Morph 名称が空なら「なし」', /stats\.morphNames\.length \? '' :
 check('試合には未使用である旨を明記', /試合には未使用|試合中のキャラクターは従来/.test(html + preview + (await read('README.md'))));
 
 check('screens.js が ModelPreview を初期化', /new ModelPreview\(/.test(screens));
-check('表示切替で描画ループを停止', /setActive\(next === 'model'\)/.test(screens) && /setActive\(next === 'avatar'\)/.test(screens));
+check('表示切替で描画ループを停止', /setActive\(inModel\)/.test(screens) && /setActive\(!inModel\)/.test(screens));
 
 /* ---------------- 3) PWA / バージョン ---------------- */
 check('Service Worker が GLB をプリキャッシュ', sw.includes(`'./${GLB}'`));
 check('Service Worker がプレビューJSをプリキャッシュ', /'\.\/js\/render\/model_preview\.js'/.test(sw));
-check('Service Worker バージョン 1.6.0', /const VERSION = '1\.6\.0'/.test(sw));
-check('設定バージョン 1.6.0', /version: '1\.6\.0'/.test(cfg));
-check('package.json バージョン 1.6.0', pkg.version === '1.6.0', pkg.version);
+check('Service Worker バージョン 1.6.1', /const VERSION = '1\.6\.1'/.test(sw));
+check('設定バージョン 1.6.1', /version: '1\.6\.1'/.test(cfg));
+check('package.json バージョン 1.6.1', pkg.version === '1.6.1', pkg.version);
 check('verify に model-check を含む', /model-check/.test(pkg.scripts.verify));
 
 /* ---------------- 4) 既存機能の維持 ---------------- */
@@ -129,6 +129,47 @@ const gameFiles = ['js/game.js', 'js/core/player.js', 'js/core/ai.js', 'js/core/
 for (const f of gameFiles) check(`既存 ${f} が存在`, await exists(f));
 check('試合の 2D プレイヤー描画は変更なし（Player3D は試合のみ）', /Player3D/.test(await read('js/render/player3d.js')));
 check('localStorage キー bsc.v1 を維持', /key: 'bsc\.v1'/.test(cfg));
+
+
+/* ---------------- 5) v1.6.1: OrbitControls / 体形編集 ---------------- */
+const orbit = await read('js/vendor/OrbitControls.js');
+const shape = await read('js/render/model_shape.js');
+const shapeUi = await read('js/ui/shape_editor.js');
+
+check('OrbitControls をローカル配置', await exists('js/vendor/OrbitControls.js'));
+check('OrbitControls は同一オリジンの three を参照', /from '\.\/three\.module\.js'/.test(orbit));
+check('プレビューが OrbitControls を import', /from '\.\.\/vendor\/OrbitControls\.js'/.test(preview));
+check('カメラと canvas に接続', /new OrbitControls\(this\.camera, this\.canvas\)/.test(preview));
+check('注視点はモデル中心（controls.target を設定）', /controls\.target\.set\(/.test(preview));
+check('垂直回転を制限', /minPolarAngle/.test(preview) && /maxPolarAngle/.test(preview));
+check('パンを無効化', /enablePan = false/.test(preview));
+check('ダンピングを描画ループで更新', /controls\.update\(\)/.test(preview));
+check('canvas に touch-action:none', /touchAction = 'none'/.test(preview));
+check('コントロールは一度だけ生成', /if \(this\.controls\) return this\.controls/.test(preview));
+check('正面リセットが target も初期化', /_refit\(/.test(preview) && /controls\.target\.set\(0, h \* 0\.50, 0\)/.test(preview));
+
+for (const label of ['ボーン数', 'SkinnedMesh', 'Skeleton', 'Morph Target 数', 'Morph Target 名称', 'アニメーション', 'メッシュ階層構造']) {
+  check(`インスペクタ項目「${label}」`, (html + preview).includes(label));
+}
+check('階層ツリー要素がある', /id="model-tree"/.test(html));
+check('SkinnedMesh / Skeleton を実測', /isSkinnedMesh/.test(preview) && /o\.skeleton/.test(preview));
+check('Morph 名を morphTargetDictionary から取得', /morphTargetDictionary/.test(preview));
+
+check('体形編集タブがある', /data-charview="shape"[^>]*>体形編集/.test(html));
+check('体形編集パネルがある', /id="model-shape"/.test(html) && /id="model-shape-body"/.test(html));
+check('スライダー8項目（対応5・未対応3）', (shape.match(/supported: true/g) || []).length === 5 && (shape.match(/supported: false/g) || []).length === 3);
+check('未対応はスライダーを出さない', /is-unsupported/.test(shapeUi) && !/is-unsupported[\s\S]{0,400}type="range"/.test(shapeUi.split('if (!f.supported)')[1] || ''));
+check('未対応の理由を表示', /モデル側の対応が必要/.test(shapeUi) && /reason/.test(shape));
+check('身長は全体スケール（基準寸法から倍率）', /基準寸法/.test(shapeUi) && /uniform-scale/.test(shape));
+check('胸囲/ウエスト/ヒップは帯域ワープ（全体拡大でない）', /applyShapeToGeometry/.test(shape) && /RADIUS_FULL/.test(shape) && /gauss\(/.test(shape));
+check('体形は専用キーに保存（既存キーを触らない）', /SHAPE_KEY = 'bsc\.modelShape\.v1'/.test(shape));
+check('プレビューが体形を適用', /applyShapeToGeometry\(/.test(preview) && /setShape\(next\)/.test(preview));
+check('体形UIはメッシュ未読込でも落ちない（null ガード）', shapeUi.indexOf("if (!m) {") < shapeUi.indexOf('m.torsoWidthCm') && shapeUi.indexOf("if (!m) {") > 0);
+check('Service Worker が OrbitControls をプリキャッシュ', sw.includes("'./js/vendor/OrbitControls.js'"));
+check('Service Worker が体形モジュールをプリキャッシュ', sw.includes("'./js/render/model_shape.js'") && sw.includes("'./js/ui/shape_editor.js'"));
+check('Service Worker バージョン 1.6.1', /const VERSION = '1\.6\.1'/.test(sw));
+check('package.json バージョン 1.6.1', pkg.version === '1.6.1', pkg.version);
+check('設定バージョン 1.6.1', /version: '1\.6\.1'/.test(cfg));
 
 console.log(`\n結果: ${failures === 0 ? 'ALL PASS' : 'FAIL'} (${checks} checks, ${failures} failed)`);
 process.exit(failures === 0 ? 0 : 1);

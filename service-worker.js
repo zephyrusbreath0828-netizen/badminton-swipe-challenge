@@ -8,7 +8,7 @@
    ・旧バージョンのキャッシュは activate で削除
    ================================================================= */
 
-const VERSION = '1.6.0';
+const VERSION = '1.6.1';
 const CACHE_NAME = `shuttle-smash-${VERSION}`;
 const LEGACY_PREFIXES = ['bsc-', 'shuttle-smash-'];
 
@@ -31,7 +31,10 @@ const PRECACHE_ASSETS = [
   './js/vendor/three.module.js',
   './js/vendor/GLTFLoader.js',
   './js/vendor/BufferGeometryUtils.js',
+  './js/vendor/OrbitControls.js',
   './js/render/model_preview.js',
+  './js/render/model_shape.js',
+  './js/ui/shape_editor.js',
   './js/render/avatar_mesh.js',
   './js/render/player3d.js',
   './js/render/avatar3d.js',

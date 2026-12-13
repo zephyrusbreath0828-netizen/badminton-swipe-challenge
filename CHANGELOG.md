@@ -11,6 +11,26 @@
 
 # CHANGELOG
 
+## 1.6.1 — 2026-12-12
+
+### 3Dプレビュー操作の修正（OrbitControls 化）
+- `js/vendor/OrbitControls.js`（three r160）をローカル配置し、既存の自作ポインタ処理を置き換え。
+- 左ドラッグで水平 360° 回転／ホイール・2本指ピンチでズーム、垂直は `minPolarAngle 0.55` 〜 `maxPolarAngle 1.95` に制限。
+- 注視点はモデルのバウンディングボックス中心（`controls.target`）、`enablePan = false`。
+- `domElement` に `touch-action: none` を設定し、プレビュー内のみスクロールを抑止（外側は通常スクロール）。
+- コントロールは 1 度だけ生成（再表示・タブ切替でリスナーが重複登録されない）。ダンピングは描画ループの `controls.update()` で反映。
+- 「正面に戻す」は `_refit()` でカメラ位置と `controls.target` を同時に初期化。
+
+### MODEL INSPECTOR の拡張
+- ボーン数 / SkinnedMesh / Skeleton / Morph Target 数 / Morph Target 名称 / アニメーション数 に加え、**メッシュ階層構造**（ノード名・種別・深さ）を実測表示。
+- すべて three の実オブジェクト（`geometry.morphAttributes`, `skeleton.bones`, `gltf.animations`）から取得。固定値・推測値は使用しない。
+
+### 体形編集タブ（SHAPE EDITOR）
+- Character 画面に「体形編集」タブを追加。8 項目のスライダーを実装。
+- **対応（実変形）**: 身長＝全体スケール（基準寸法 178.0cm から倍率計算）、肩幅・胸囲・ウエスト・ヒップ＝頂点座標の帯域ワープ（高さ方向ガウス窓＋体幹半径マスクで該当断面のみ独立変形）。
+- **未対応（明示）**: 筋肉量・腕の長さ・脚の長さ。GLB にボーン／Morph が無く関節変形ができないため、ダミースライダーは作らず「モデル側の対応が必要」と理由を表示。
+- 保存先は新規キー `bsc.modelShape.v1`。既存の `bsc.v1`（育成・アバター設定）には触れない。
+
 ## 1.6.0 — 2026-12-12
 
 ### 3Dアバター試験導入・モデル構造検査

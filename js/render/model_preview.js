@@ -1,15 +1,21 @@
 /**
- * 3Dモデルプレビュー / 構造インスペクタ（v1.6.0 試験導入）
+ * 3Dモデルプレビュー / 構造インスペクタ（v1.6.1）
  * ------------------------------------------------------------------
- * Genspark Media Studio で生成した GLB をローカルアセットとして読み込み、
- *  ・ドラッグで 360 度回転 / ピンチ・ホイールでズーム / ダブルタップで正面
- *  ・読み込み状態（進捗 %）の表示
- *  ・GLB の構造（メッシュ / 三角形 / マテリアル / テクスチャ / ボーン /
- *    スキニング / アニメーション / Morph Target）を実測して表示
- * を行う。試合中のキャラクターには一切使用しない（表示専用）。
+ * ・OrbitControls による操作（左ドラッグ回転 / ホイール・ピンチでズーム）
+ *   - 水平 360°・垂直は制限（minPolarAngle / maxPolarAngle）
+ *   - モデル中心（バウンディングボックス中心）を注視点にする
+ *   - domElement に touchAction:none を設定（プレビュー内のみスクロール抑止）
+ * ・読み込み状態（%）表示
+ * ・GLB 構造の実測表示（メッシュ階層 / ボーン / スキン / Morph / アニメ）
+ * ・体形パラメータの適用（model_shape.js）
+ * 試合中のキャラクターには使用しない（表示専用）。
  */
 import * as THREE from '../vendor/three.module.js';
 import { GLTFLoader } from '../vendor/GLTFLoader.js';
+import { OrbitControls } from '../vendor/OrbitControls.js';
+import {
+  applyShapeToGeometry, measureHeightCm, measureBand, loadShape, normalizeShape, SHAPE_BANDS,
+} from './model_shape.js';
 
 /** アプリ内ローカルアセット（外部 URL に依存しない） */
 export const MODEL_ASSET = 'assets/models/shuttle_smash_character_final.glb';
@@ -17,50 +23,62 @@ export const MODEL_ASSET = 'assets/models/shuttle_smash_character_final.glb';
 /** モジュール位置基準のURL（サブディレクトリ配置でも解決できる） */
 export const MODEL_URL = new URL('../../assets/models/shuttle_smash_character_final.glb', import.meta.url).href;
 
-const FRONT = Object.freeze({ yaw: 0, pitch: 0.05, zoom: 1 });
-const TARGET_HEIGHT = 1.78; // 表示用の正規化身長(m)
+const FRONT = Object.freeze({ yaw: 0, pitch: 0.04, zoom: 1 });
 
 /* ------------------------------------------------------------------ */
 /* GLB 構造の実測                                                       */
 /* ------------------------------------------------------------------ */
 export function inspectGltf(gltf) {
-  const meshes = [];
+  const meshNames = [];
   const materials = new Map();
   const textures = new Map();
   const boneIds = new Set();
   const morphNames = [];
   const skinnedMeshes = [];
+  const hierarchy = [];
   let vertexCount = 0;
   let triangleCount = 0;
+  let meshCount = 0;
+  let hasSkeleton = false;
 
   const root = gltf.scene || gltf.scenes?.[0];
   if (!root) {
     return {
-      meshes: 0, triangles: 0, vertices: 0, materials: 0, textures: 0,
-      bones: 0, skinning: false, skinnedMeshes: [], animations: 0,
-      animationNames: [], morphTargets: false, morphNames: [],
-      meshNames: [], materialNames: [], textureNames: [], nodes: 0,
+      meshes: 0, triangles: 0, vertices: 0, materials: 0, textures: 0, bones: 0,
+      skinning: false, skinnedMeshes: [], skeleton: false, animations: 0,
+      animationNames: [], morphTargets: false, morphCount: 0, morphNames: [],
+      meshNames: [], materialNames: [], textureNames: [], hierarchy: [], nodes: 0,
     };
   }
 
+  const walk = (o, depth) => {
+    let type = 'Group';
+    if (o.isSkinnedMesh) type = 'SkinnedMesh';
+    else if (o.isMesh) type = 'Mesh';
+    else if (o.isBone) type = 'Bone';
+    else if (o.isObject3D) type = o.type || 'Group';
+    hierarchy.push({ depth, name: o.name || '(no name)', type });
+    (o.children || []).forEach((c) => walk(c, depth + 1));
+  };
+  walk(root, 0);
+
   root.traverse((o) => {
-    if (o.isBone && o.uuid) boneIds.add(o.uuid);
+    if (o.isBone) boneIds.add(o.uuid);
     if (!o.isMesh) return;
-
-    meshes.push(o.name || '(no name)');
-
+    meshCount += 1;
+    meshNames.push(o.name || '(no name)');
+    if (o.skeleton && o.skeleton.bones && o.skeleton.bones.length) hasSkeleton = true;
     if (o.isSkinnedMesh) {
       skinnedMeshes.push(o.name || '(no name)');
-      (o.skeleton?.bones || []).forEach((b) => b && b.uuid && boneIds.add(b.uuid));
+      if (o.skeleton) hasSkeleton = true;
+      (o.skeleton?.bones || []).forEach((b) => { if (b) boneIds.add(b.uuid); });
     }
-
     const g = o.geometry;
     if (g) {
       const pos = g.attributes.position;
       if (pos) vertexCount += pos.count;
       if (g.index) triangleCount += g.index.count / 3;
       else if (pos) triangleCount += pos.count / 3;
-
       const targets = g.morphAttributes?.position || [];
       const dict = o.morphTargetDictionary || {};
       targets.forEach((_, i) => {
@@ -68,16 +86,13 @@ export function inspectGltf(gltf) {
         morphNames.push(found || `${o.name || 'mesh'}#${i}`);
       });
     }
-
     const list = Array.isArray(o.material) ? o.material : [o.material];
     list.forEach((mat) => {
       if (!mat) return;
       if (!materials.has(mat.uuid)) materials.set(mat.uuid, mat.name || '(no name)');
       Object.keys(mat).forEach((key) => {
         const v = mat[key];
-        if (v && v.isTexture && !textures.has(v.uuid)) {
-          textures.set(v.uuid, v.name || mat.name || '(texture)');
-        }
+        if (v && v.isTexture && !textures.has(v.uuid)) textures.set(v.uuid, v.name || mat.name || '(texture)');
       });
     });
   });
@@ -86,7 +101,7 @@ export function inspectGltf(gltf) {
   const uniqueMorph = [...new Set(morphNames)];
 
   return {
-    meshes: meshes.length,
+    meshes: meshCount,
     triangles: Math.round(triangleCount),
     vertices: vertexCount,
     materials: materials.size,
@@ -94,21 +109,18 @@ export function inspectGltf(gltf) {
     bones: boneIds.size,
     skinning: skinnedMeshes.length > 0,
     skinnedMeshes,
+    skeleton: hasSkeleton,
     animations: animations.length,
     animationNames: animations.map((a) => a.name || '(no name)'),
     morphTargets: uniqueMorph.length > 0,
+    morphCount: uniqueMorph.length,
     morphNames: uniqueMorph,
-    meshNames: meshes,
+    meshNames,
     materialNames: [...materials.values()],
     textureNames: [...textures.values()],
-    nodes: countNodes(root),
+    hierarchy,
+    nodes: hierarchy.length,
   };
-}
-
-function countNodes(root) {
-  let n = 0;
-  root.traverse(() => { n += 1; });
-  return n;
 }
 
 /* ------------------------------------------------------------------ */
@@ -122,22 +134,19 @@ export class ModelPreview {
     this.summaryEl = opts.summaryEl || null;
     this.resetBtn = opts.resetBtn || null;
     this.noteEl = opts.noteEl || null;
+    this.treeEl = opts.treeEl || null;
+    this.onShape = opts.onShape || null;
 
     this.ok = false;
     this.active = false;
     this.ready = false;
     this.error = null;
     this.stats = null;
-    this.yaw = FRONT.yaw;
-    this.pitch = FRONT.pitch;
-    this.zoom = FRONT.zoom;
-    this.autoRotate = true;
+    this.shape = loadShape();
+    this._loading = null;
     this._raf = null;
     this._last = 0;
-    this._pointers = new Map();
-    this._lastTap = { t: 0, x: 0, y: 0 };
-    this._pinch = 0;
-    this._loading = null;
+    this._fitH = 1.78;
 
     if (!this.canvas) return;
     try {
@@ -168,12 +177,42 @@ export class ModelPreview {
     this.rig = new THREE.Group();
     this.scene.add(this.rig);
 
+    this._initControls();
+    if (this.resetBtn) this.resetBtn.addEventListener('click', () => this.reset());
     this._buildStageHelpers();
-    this._bindInput();
     this._bindResize();
     this.tick = this.tick.bind(this);
     this._status('読み込み待ち', 'idle');
     this._renderRows(null);
+  }
+
+  /** OrbitControls の初期化（多重生成しない） */
+  _initControls() {
+    if (this.controls) return this.controls;
+    const h = this._fitH;
+    const controls = new OrbitControls(this.camera, this.canvas);
+    controls.target.set(0, h * 0.50, 0);
+    controls.enablePan = false;
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    controls.rotateSpeed = 0.85;
+    controls.zoomSpeed = 0.85;
+    controls.minPolarAngle = 0.55;              // 垂直方向の上限（真上付近を禁止）
+    controls.maxPolarAngle = 1.95;              // 垂直方向の下限（足元付近まで）
+    controls.minDistance = h * 0.55;
+    controls.maxDistance = h * 5.0;
+    controls.enableZoom = true;
+    controls.autoRotate = false;
+    // プレビュー内だけスクロール抑止（外側は通常のページスクロール）
+    this.canvas.style.touchAction = 'none';
+    this.camera.position.set(0, h * 0.52, this._fitDistance());
+    controls.update();
+    this.controls = controls;
+    return controls;
+  }
+
+  _fitDistance() {
+    return this._fitH * 2.05;
   }
 
   /* ---------------- 読み込み ---------------- */
@@ -191,8 +230,7 @@ export class ModelPreview {
           this.gltf = gltf;
           this.stats = inspectGltf(gltf);
           this._mount(gltf);
-          const size = this._bytesLabel;
-          this._status(`読み込み完了${size ? ` ・ ${size}` : ''}`, 'ready');
+          this._status(`読み込み完了${this._bytesLabel ? ` ・ ${this._bytesLabel}` : ''}`, 'ready');
           this._renderRows(this.stats);
           resolve(this.stats);
         },
@@ -223,7 +261,7 @@ export class ModelPreview {
     const box = new THREE.Box3().setFromObject(model);
     const size = box.getSize(new THREE.Vector3());
     const height = size.y || 1;
-    const fit = TARGET_HEIGHT / height;
+    const fit = 1.78 / height;
     model.scale.setScalar(fit);
     model.updateMatrixWorld(true);
     const box2 = new THREE.Box3().setFromObject(model);
@@ -231,9 +269,7 @@ export class ModelPreview {
     model.position.x -= c.x;
     model.position.z -= c.z;
     model.position.y -= box2.min.y;
-    model.updateMatrixWorld(true);
-
-    // GLB の正面は -Z 向きのため、既定の正面表示（yaw=0）で顔が見えるよう 180° 回す
+    // GLB の正面は -Z 向きのため、正面表示（yaw=0）で顔が見えるよう 180° 回す
     model.rotation.y = Math.PI;
     model.updateMatrixWorld(true);
 
@@ -242,14 +278,95 @@ export class ModelPreview {
     this.rig.add(model);
     this.model = model;
 
-    const grid = this.grid;
-    if (grid) {
-      grid.scale.setScalar(Math.max(0.9, Math.min(1.6, 1.78 / height)));
-      grid.position.y = 0.001;
+    let mesh = null;
+    model.traverse((o) => { if (!mesh && o.isMesh) mesh = o; });
+    this.mesh = mesh;
+    if (mesh) {
+      // スケールで正規化した座標系で扱うため、ジオメトリ側に焼き込み済みの
+      // ワールド変換を反映した基準座標を作る
+      mesh.updateMatrixWorld(true);
+      const src = mesh.geometry.attributes.position;
+      const base = new Float32Array(src.count * 3);
+      const v = new THREE.Vector3();
+      for (let i = 0; i < src.count; i++) {
+        v.fromBufferAttribute(src, i).applyMatrix4(mesh.matrixWorld);
+        base[i * 3] = v.x;
+        base[i * 3 + 1] = v.y;
+        base[i * 3 + 2] = v.z;
+      }
+      this.basePositions = base;
+      this.baseHeightCm = measureHeightCm(mesh.geometry) * fit;
+      // ワールド変換をジオメトリへ焼き込み、以後は identity で扱う
+      mesh.scale.set(1, 1, 1);
+      mesh.position.set(0, 0, 0);
+      mesh.rotation.set(0, 0, 0);
+      mesh.parent = null;
+      // 基準座標の時点で正面が +Z を向くよう焼き込み済み（model.rotation.y = PI）
+      const holder = new THREE.Group();
+      holder.add(mesh);
+      this.rig.clear();
+      this.rig.add(holder);
+      this.model = holder;
+      this._applyShape(this.shape, true);
     }
+
+    if (this.grid) this.grid.scale.setScalar(Math.max(0.9, Math.min(1.6, 1.78 / height)));
     if (this.shadow) this.shadow.visible = true;
-    this.camera.updateProjectionMatrix();
+    this._refit();
     this._draw();
+  }
+
+  /* ---------------- 体形 ---------------- */
+  _applyShape(shape, silent) {
+    this.shape = normalizeShape(shape);
+    if (!this.mesh || !this.basePositions) return this.shape;
+    applyShapeToGeometry(
+      this.mesh.geometry, this.basePositions, this.shape, this.baseHeightCm, this.shape.height,
+    );
+    this.height = this.shape.height / 100;
+    this._fitH = this.height;
+    if (this.controls) {
+      this.controls.target.y = this.height * 0.50;
+      this.controls.minDistance = this.height * 0.55;
+      this.controls.maxDistance = this.height * 5.0;
+      if (!silent) this._refit({ keepAngle: true });
+    }
+    if (this.shadow) this.shadow.scale.setScalar(Math.max(0.7, this.height * 0.62));
+    if (!silent) this._draw();
+    if (this.onShape) this.onShape(this.shape);
+    return this.shape;
+  }
+
+  /** 外部（UI）から体形を変更する */
+  setShape(next) {
+    const shape = this._applyShape(next, false);
+    return shape;
+  }
+
+  /** 帯の実測値（cm）: id = shoulder / chest / waist / hips */
+  measureBandCm(id) {
+    if (!this.mesh) return null;
+    const band = SHAPE_BANDS[id];
+    if (!band) return null;
+    const y = band.at * this.baseHeightCm;
+    return measureBand(this.mesh.geometry, y, 6);
+  }
+
+  _refit(opts = {}) {
+    if (!this.controls) return;
+    const h = this._fitH;
+    const dist = this._fitDistance();
+    this.controls.target.set(0, h * 0.50, 0);
+    const dir = new THREE.Vector3();
+    if (opts.keepAngle) {
+      dir.copy(this.camera.position).sub(this.controls.target);
+      if (dir.lengthSq() < 1e-6) dir.set(0, 0.02, 1);
+      dir.normalize();
+    } else {
+      dir.set(0, 0.02, 1).normalize();
+    }
+    this.camera.position.copy(this.controls.target).addScaledVector(dir, dist);
+    this.controls.update();
   }
 
   /* ---------------- ステージ装飾 ---------------- */
@@ -282,66 +399,6 @@ export class ModelPreview {
     this.shadow = shadow;
   }
 
-  /* ---------------- 入力 ---------------- */
-  _bindInput() {
-    const c = this.canvas;
-    if (!c) return;
-    c.style.touchAction = 'none';
-    c.addEventListener('pointerdown', (e) => {
-      c.setPointerCapture?.(e.pointerId);
-      this._pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      this.autoRotate = false;
-      if (this._pointers.size === 2) this._pinch = this._pinchDist();
-      const now = performance.now();
-      const last = this._lastTap;
-      if (now - last.t < 320 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 26) {
-        this.reset();
-        this._lastTap = { t: 0, x: 0, y: 0 };
-      } else {
-        this._lastTap = { t: now, x: e.clientX, y: e.clientY };
-      }
-    });
-    c.addEventListener('pointermove', (e) => {
-      const prev = this._pointers.get(e.pointerId);
-      if (!prev) return;
-      const dx = e.clientX - prev.x;
-      const dy = e.clientY - prev.y;
-      this._pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (this._pointers.size >= 2) {
-        const d = this._pinchDist();
-        if (this._pinch > 0 && d > 0) this.zoom = clamp(this.zoom * (d / this._pinch), 0.45, 3.2);
-        this._pinch = d;
-        return;
-      }
-      this.yaw -= dx * 0.0075;
-      this.pitch = clamp(this.pitch + dy * 0.005, -0.55, 1.05);
-      if (e.pointerType === 'mouse' && e.buttons === 0) return;
-      this._draw();
-    });
-    const up = (e) => {
-      this._pointers.delete(e.pointerId);
-      if (this._pointers.size < 2) this._pinch = 0;
-    };
-    c.addEventListener('pointerup', up);
-    c.addEventListener('pointercancel', up);
-    c.addEventListener('pointerleave', up);
-    c.addEventListener('wheel', (e) => {
-      e.preventDefault();
-      this.autoRotate = false;
-      this.zoom = clamp(this.zoom * (e.deltaY > 0 ? 0.92 : 1.08), 0.45, 3.2);
-      this._draw();
-    }, { passive: false });
-    c.addEventListener('contextmenu', (e) => e.preventDefault());
-
-    if (this.resetBtn) this.resetBtn.addEventListener('click', () => this.reset());
-  }
-
-  _pinchDist() {
-    const p = [...this._pointers.values()];
-    if (p.length < 2) return 0;
-    return Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
-  }
-
   _bindResize() {
     this._onResize = () => this.resize();
     if (typeof ResizeObserver !== 'undefined') {
@@ -363,18 +420,42 @@ export class ModelPreview {
   }
 
   reset() {
-    this.yaw = FRONT.yaw;
-    this.pitch = FRONT.pitch;
-    this.zoom = FRONT.zoom;
-    this.autoRotate = false;
+    if (!this.ok) return;
+    // ダンピングの残留回転を一度で流し切ってから正面へ戻す
+    const damp = this.controls ? this.controls.enableDamping : false;
+    if (this.controls) {
+      this.controls.enableDamping = false;
+      this.controls.update();
+    }
+    this._refit();
+    if (this.controls) this.controls.enableDamping = damp;
     this._draw();
   }
 
   setView(yaw, pitch, zoom) {
-    if (typeof yaw === 'number') this.yaw = yaw;
-    if (typeof pitch === 'number') this.pitch = clamp(pitch, -0.55, 1.05);
-    if (typeof zoom === 'number') this.zoom = clamp(zoom, 0.45, 3.2);
+    if (!this.controls) return;
+    const h = this._fitH;
+    const dist = (this._fitDistance()) / (typeof zoom === 'number' ? zoom : 1);
+    const p = typeof pitch === 'number' ? pitch : 0.04;
+    const y = typeof yaw === 'number' ? yaw : 0;
+    this.controls.target.set(0, h * 0.50, 0);
+    this.camera.position.set(
+      Math.sin(y) * Math.cos(p) * dist,
+      h * 0.50 + Math.sin(p) * dist,
+      Math.cos(y) * Math.cos(p) * dist,
+    );
+    this.controls.update();
     this._draw();
+  }
+
+  /** 現在のカメラ角度（検証用） */
+  getView() {
+    if (!this.controls) return { yaw: 0, pitch: 0, distance: 0 };
+    return {
+      yaw: this.controls.getAzimuthalAngle(),
+      pitch: this.controls.getPolarAngle(),
+      distance: this.camera.position.distanceTo(this.controls.target),
+    };
   }
 
   resize() {
@@ -385,26 +466,13 @@ export class ModelPreview {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
-    this._applyCamera();
     this.camera.updateProjectionMatrix();
+    if (this.controls) this.controls.update();
     this._draw();
-  }
-
-  _applyCamera() {
-    const dist = (TARGET_HEIGHT / (2 * Math.tan((this.camera.fov * Math.PI) / 360))) * 1.18;
-    const cp = Math.cos(this.pitch);
-    const d = dist / this.zoom;
-    this.camera.position.set(
-      Math.sin(this.yaw) * cp * d,
-      TARGET_HEIGHT * 0.52 + Math.sin(this.pitch) * d,
-      Math.cos(this.yaw) * cp * d,
-    );
-    this.camera.lookAt(0, TARGET_HEIGHT * 0.47, 0);
   }
 
   _draw() {
     if (!this.ok) return;
-    this._applyCamera();
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -421,15 +489,15 @@ export class ModelPreview {
 
   tick(now) {
     this._raf = requestAnimationFrame(this.tick);
-    const dt = Math.min(0.05, (now - this._last) / 1000);
     this._last = now;
-    if (this.autoRotate && this.ready && this._pointers.size === 0) this.yaw += dt * 0.35;
+    if (this.controls) this.controls.update();
     this._draw();
   }
 
   dispose() {
     this.stop();
     if (this._ro) this._ro.disconnect();
+    if (this.controls) this.controls.dispose();
     if (this.renderer) this.renderer.dispose();
   }
 
@@ -446,6 +514,14 @@ export class ModelPreview {
         ? `${stats.triangles.toLocaleString()} tris`
         : stats && stats.error ? 'ERROR' : '—';
     }
+    if (this.treeEl) {
+      if (!stats || stats.error) this.treeEl.textContent = '—';
+      else {
+        this.treeEl.innerHTML = stats.hierarchy
+          .map((n) => `<div class="mv__tree-row"><span style="padding-left:${n.depth * 11}px">${escapeHtml(n.name)}</span><span class="mv__tree-type">${escapeHtml(n.type)}</span></div>`)
+          .join('');
+      }
+    }
     if (!this.rowsEl) return;
     if (!stats) {
       this.rowsEl.innerHTML = '<div class="mv__k">状態</div><div class="mv__v">読み込み待ち</div>';
@@ -458,6 +534,7 @@ export class ModelPreview {
     const yesNo = (b) => (b ? ['あり', 'is-yes'] : ['なし', 'is-none']);
     const list = (arr) => (arr.length ? arr.join(', ') : 'なし');
     const [skinTxt, skinCls] = yesNo(stats.skinning);
+    const [skelTxt, skelCls] = yesNo(stats.skeleton);
     const [morphTxt, morphCls] = yesNo(stats.morphTargets);
     const rows = [
       ['メッシュ数', String(stats.meshes), ''],
@@ -466,23 +543,21 @@ export class ModelPreview {
       ['マテリアル数', String(stats.materials), ''],
       ['テクスチャ数', String(stats.textures), ''],
       ['ボーン数', String(stats.bones), stats.bones ? '' : 'is-none'],
-      ['スキニング', skinTxt, skinCls],
+      ['SkinnedMesh', skinTxt, skinCls],
+      ['Skeleton', skelTxt, skelCls],
       ['アニメーション', stats.animations ? `${stats.animations} 本` : '0（なし）', stats.animations ? '' : 'is-none'],
-      ['Morph Target', morphTxt, morphCls],
-      ['Morph 名称', list(stats.morphNames), stats.morphNames.length ? '' : 'is-none'],
+      ['Morph Target 数', String(stats.morphCount), stats.morphCount ? '' : 'is-none'],
+      ['Morph Target 名称', list(stats.morphNames), stats.morphNames.length ? '' : 'is-none'],
     ];
     this.rowsEl.innerHTML = rows.map(([k, v, cls]) =>
       `<div class="mv__k">${k}</div><div class="mv__v ${cls}">${escapeHtml(v)}</div>`).join('');
+
     if (this.noteEl) {
       this.noteEl.textContent = stats.skinning || stats.animations || stats.morphTargets
         ? 'GLB の読み込みと構造の実測に成功しました。試合中のキャラクターは従来モデルのままです。'
-        : '静的メッシュ（スキン・アニメーション・Morph なし）です。読み込みと描画のみ確認済みで、試合中の表示には使用していません。';
+        : '静的メッシュ（スキン・アニメーション・Morph なし）です。体形は身長＝全体スケール、肩幅/胸囲/ウエスト/ヒップ＝頂点の帯域ワープで変更し、関節を伴う項目は未対応として表示します。';
     }
   }
-}
-
-function clamp(v, lo, hi) {
-  return Math.max(lo, Math.min(hi, v));
 }
 
 function escapeHtml(s) {

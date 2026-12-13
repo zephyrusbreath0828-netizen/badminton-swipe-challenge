@@ -12,6 +12,7 @@ import {
 } from '../core/avatar.js';
 import { AvatarCreator } from './avatar_creator.js';
 import { ModelPreview } from '../render/model_preview.js';
+import { ShapeEditor } from './shape_editor.js';
 
 /** 能力の英語表記（要件: Speed / Stamina / Shot Accuracy / Smash Power） */
 const STAT_EN = {
@@ -69,6 +70,13 @@ export class Screens {
       summaryEl: document.getElementById('model-summary'),
       resetBtn: document.getElementById('btn-model-reset'),
       noteEl: document.getElementById('model-note'),
+      treeEl: document.getElementById('model-tree'),
+    });
+    this.shapeEditor = new ShapeEditor({
+      root: document.getElementById('model-shape-body'),
+      summaryEl: document.getElementById('shape-summary'),
+      preview: this.modelPreview,
+      storage: window.localStorage,
     });
     this.charView = 'avatar';
     this.bindCharViews();
@@ -468,17 +476,21 @@ export class Screens {
   }
 
   setCharView(view) {
-    const next = view === 'model' ? 'model' : 'avatar';
+    const next = ['model', 'shape'].includes(view) ? view : 'avatar';
+    const inModel = next !== 'avatar';
     this.charView = next;
     const root = document.querySelector('#screen-character .ac');
-    if (root) root.classList.toggle('is-model', next === 'model');
+    if (root) {
+      root.classList.toggle('is-model', inModel);
+      root.classList.toggle('is-shape', next === 'shape');
+    }
     document.querySelectorAll('#char-view-tabs [data-charview]').forEach((b) => {
       const on = b.dataset.charview === next;
       b.classList.toggle('is-active', on);
       b.setAttribute('aria-selected', on ? 'true' : 'false');
     });
-    if (this.avatarCreator) this.avatarCreator.setActive(next === 'avatar');
-    if (this.modelPreview) this.modelPreview.setActive(next === 'model');
+    if (this.avatarCreator) this.avatarCreator.setActive(!inModel);
+    if (this.modelPreview) this.modelPreview.setActive(inModel);
     return next;
   }
 
@@ -498,7 +510,7 @@ export class Screens {
       this.avatarCreator.show();
       this.avatarCreator.syncAll();
     }
-    if (this.charView === 'model') this.setCharView('model');
+    if (this.charView !== 'avatar') this.setCharView(this.charView);
     this.renderStatList();
     this.syncHomeProfile();
   }

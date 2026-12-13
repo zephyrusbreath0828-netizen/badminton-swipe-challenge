@@ -384,7 +384,7 @@ export function buildCharacterGeometry(config = {}) {
       if (t > 0.62) return 1 - Math.pow((t - 0.62) / 0.38, 1.6) * 0.34;
       return 1;
     },
-    color: (t) => (t > 0.86 ? colorOf(CHIBI_COLORS.skinShade) : cSkin),
+    color: (t) => (t > 0.945 ? colorOf(CHIBI_COLORS.skinShade) : cSkin),
   });
 
   // 耳
@@ -427,12 +427,16 @@ export function buildCharacterGeometry(config = {}) {
       normal: n, rx: 0.030, ry: 0.0045, segs: 8, color: colorOf('#6b4f45'), weights: w1('head'),
     });
   }
-  // 口
+  // 口（アニメ調の小さな笑み / 下唇の陰影つき）
   {
-    const n = tan(0, -0.28);
+    const n = tan(0, -0.26);
     disc(sb, {
-      center: [0, 1.348, 0.163], normal: n, rx: 0.026, ry: 0.010, segs: 10,
-      color: colorOf(CHIBI_COLORS.mouth), weights: w1('head'),
+      center: [0, 1.352, 0.164], normal: n, rx: 0.034, ry: 0.0135, segs: 14,
+      color: colorOf('#c9534f'), weights: w1('head'),
+    });
+    disc(sb, {
+      center: [0, 1.352, 0.161], normal: n, rx: 0.030, ry: 0.0075, segs: 12,
+      color: colorOf('#7e2f31'), weights: w1('head'),
     });
   }
   // 頬の赤み
@@ -454,14 +458,17 @@ export function buildCharacterGeometry(config = {}) {
     for (let r = 0; r <= rings; r += 1) {
       const t = r / rings;                 // 0 = 頭頂 / 1 = 耳の高さ
       const phi = t * (Math.PI * 0.42);
-      const rr = Math.sin(phi) * hairR;
-      const y = Math.cos(phi) * hairR;
+      // 縁（下側 2 リング）は頭皮へ沈めて、浮いた開口部を見せない
+      const tuck = Math.max(0, Math.min(1, (t - 0.78) / 0.22));
+      const tuckE = tuck * tuck * (3 - 2 * tuck);
+      const rr = Math.sin(phi) * hairR * (1 - 0.17 * tuckE) * (1 + 0.05 * (1 - t));
+      const y = Math.cos(phi) * hairR - 0.035 * tuckE;
       for (let i = 0; i <= segs; i += 1) {
         const th = (i / segs) * Math.PI * 2;
         // 正面 (cos th > 0) は生え際を上げて顔に被らないようにする
         const front = Math.max(0, Math.cos(th));
-        const lift = front * 0.085;
-        const p = [Math.sin(th) * rr * 1.04, 1.452 + y + lift, Math.cos(th) * rr * 0.99 - 0.012];
+        const lift = front * 0.062 * (1 - tuckE * 0.5);
+        const p = [Math.sin(th) * rr * 1.05, 1.452 + y + lift, Math.cos(th) * rr * 0.99 - 0.012];
         const n = V.norm([Math.sin(th) * Math.sin(phi), Math.cos(phi), Math.cos(th) * Math.sin(phi)]);
         sb.vertex(p, n, [i / segs, t], t < 0.3 ? cHairHi : cHair, w1('head'));
       }

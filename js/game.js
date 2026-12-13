@@ -25,6 +25,9 @@ export const CONTACT_REACH = 0.85;
 /** 打点として狙える最大高さ（リグの物理リーチ） */
 export const CONTACT_MAX_Y = 2.12;
 
+/** プレイヤーが立ってよい横方向の限界（シングルスサイドライン 2.59m の内側） */
+const COURT_HALF_X = 1.85;
+
 export class Game {
   constructor({ settings, audio, storage } = {}) {
     this.camera = new Camera();
@@ -644,7 +647,7 @@ export class Game {
       const pred = s.predictAtHeight(1.25, 5.5);
       const handSign = p.handedness === 'right' ? 1 : -1;
       if (pred.found) {
-        p.setTarget(pred.x - 0.42 * handSign, clamp(pred.z - 0.38, CONFIG.player.minZ, CONFIG.player.maxZ));
+        p.setTarget(clamp(pred.x * 0.78 - 0.26 * handSign, -COURT_HALF_X, COURT_HALF_X), clamp(pred.z - 0.38, CONFIG.player.minZ, CONFIG.player.maxZ));
       } else {
         p.setTarget(s.pos.x, clamp(s.pos.z - 0.5, CONFIG.player.minZ, CONFIG.player.maxZ));
       }
